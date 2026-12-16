@@ -1,0 +1,11 @@
+# PhoneCam
+
+1. Open this folder in Android Studio, sync, and run on a phone with USB debugging on.
+2. On the computer: `adb forward tcp:8080 tcp:8080`
+3. Open http://localhost:8080 in Chrome or Firefox, or use that URL in VLC.
+
+For a virtual webcam, add the URL to OBS (Browser or Media Source) and start Virtual Camera.
+
+The app streams only while it is running; keep it in the foreground.
+
+Requires Android 10 (API 29) or newer.
