@@ -47,11 +47,14 @@ class MjpegServer(val port: Int) {
     private fun serve(client: Socket) {
         try {
             client.use {
+                // Keep little queued in the socket, so a slow viewer skips frames instead of lagging.
+                it.tcpNoDelay = true
+                it.sendBufferSize = 64 * 1024
                 val reader = it.getInputStream().bufferedReader()
                 while (!reader.readLine().isNullOrEmpty()) { /* skip request headers */ }
                 val out = it.getOutputStream()
                 out.write(("HTTP/1.0 200 OK\r\nCache-Control: no-store\r\n" +
-                    "Content-Type: multipart/x-mixed-replace; boundary=frame\r\n\r\n").toByteArray())
+                    "Content-Type: multipart/x-mixed-replace; boundary=frame\r\n\r\n--frame\r\n").toByteArray())
                 var sent = 0L
                 while (running) {
                     val jpeg = synchronized(lock) {
@@ -59,10 +62,10 @@ class MjpegServer(val port: Int) {
                         sent = sequence
                         frame
                     } ?: continue
-                    out.write(("--frame\r\nContent-Type: image/jpeg\r\n" +
+                    out.write(("Content-Type: image/jpeg\r\n" +
                         "Content-Length: ${jpeg.size}\r\n\r\n").toByteArray())
                     out.write(jpeg)
-                    out.write("\r\n".toByteArray())
+                    out.write("\r\n--frame\r\n".toByteArray())
                     out.flush()
                 }
             }

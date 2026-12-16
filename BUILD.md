@@ -49,3 +49,9 @@ The APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
 The default port is 8080. To change it, enter a new one in the app, tap **Apply port**,
 and use that number in `adb forward` and the URL.
+
+## Reducing delay
+
+- Test in Chrome or Firefox first.
+- OBS: use a Browser source. A Media source buffers network input.
+- VLC: `vlc --network-caching=100 http://localhost:8080`
