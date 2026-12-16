@@ -9,3 +9,5 @@ For a virtual webcam, add the URL to OBS (Browser or Media Source) and start Vir
 The app streams only while it is running; keep it in the foreground.
 
 Requires Android 10 (API 29) or newer.
+
+See [BUILD.md](BUILD.md) for the build guide.
