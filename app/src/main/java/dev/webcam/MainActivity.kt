@@ -43,7 +43,9 @@ import java.util.concurrent.Executors
 private const val LOOPBACK = "127.0.0.1"
 
 class MainActivity : ComponentActivity() {
-    @Volatile private var server: MjpegServer? = null
+    @Volatile private var server: StreamServer? = null
+    @Volatile private var h264 = true
+    private lateinit var formatButton: Button
     private lateinit var portStatus: TextView
     private val analyzerThread = Executors.newSingleThreadExecutor()
     private lateinit var preview: PreviewView
@@ -103,6 +105,16 @@ class MainActivity : ComponentActivity() {
                     }.show()
             }
         }
+        h264 = prefs.getBoolean("h264", true)
+        formatButton = Button(this).apply {
+            text = formatLabel()
+            setOnClickListener {
+                h264 = !h264
+                prefs.edit().putBoolean("h264", h264).apply()
+                text = formatLabel()
+                server?.let { startServer(it.host, it.port) }
+            }
+        }
         val addressButton = Button(this).apply {
             text = "Listen address"
             setOnClickListener { chooseAddress() }
@@ -139,7 +151,7 @@ class MainActivity : ComponentActivity() {
         }
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            listOf(status, switch, resolutionButton, orientationButton, addressButton, portInput, apply,
+            listOf(status, switch, resolutionButton, orientationButton, formatButton, addressButton, portInput, apply,
                 portStatus, frameStatus).forEach { addView(it) }
         }
         controls = ScrollView(this).apply { addView(column) }
@@ -252,16 +264,16 @@ class MainActivity : ComponentActivity() {
     /** Restarts the server; if the new address or port fails, the previous one is restored. */
     private fun startServer(host: String, port: Int): Boolean {
         val old = server
-        if (old?.host == host && old.port == port) return true
+        if (old?.host == host && old.port == port && (old is H264Server) == h264) return true
         // Stop first: 0.0.0.0 and a specific address cannot both hold the same port.
         old?.stop()
         return try {
-            server = MjpegServer(host, port).also { it.start() }
+            server = createServer(host, port).also { it.start() }
             showAddress(host, port)
             true
         } catch (e: IOException) {
             server = old?.let {
-                try { MjpegServer(it.host, it.port).apply { start() } } catch (_: IOException) { null }
+                try { createServer(it.host, it.port).apply { start() } } catch (_: IOException) { null }
             }
             val kept = server?.let { ", still on ${it.host}:${it.port}" } ?: ""
             portStatus.text = "Cannot listen on $host:$port$kept: ${e.message}"
@@ -269,14 +281,31 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun formatLabel() = "Format: " + if (h264) "H.264" else "MJPEG"
+
+    private fun createServer(host: String, port: Int): StreamServer =
+        if (h264) H264Server(host, port) else MjpegServer(host, port)
+
     private fun showAddress(host: String, port: Int) {
-        val warning = "\nNo password: anyone on the network can watch."
-        portStatus.text = when (host) {
-            LOOPBACK -> "USB: adb forward tcp:$port tcp:$port, then open http://localhost:$port"
-            "0.0.0.0" -> "Open " + localAddresses().joinToString(" or ") { "http://$it:$port" }
-                .ifEmpty { "port $port (no network)" } + warning
-            else -> "Open http://$host:$port" + warning
+        val scheme = if (h264) "tcp" else "http"
+        val hosts = when (host) {
+            LOOPBACK -> listOf("localhost")
+            "0.0.0.0" -> localAddresses()
+            else -> listOf(host)
         }
+        val urls = hosts.joinToString(" or ") { "$scheme://$it:$port" }.ifEmpty { "port $port (no network)" }
+        portStatus.text = if (host == LOOPBACK) "USB: adb forward tcp:$port tcp:$port, then open $urls"
+            else "Open $urls\nNo password: anyone on the network can watch."
+    }
+
+    /** Used when the H.264 encoder fails; the saved format choice is left as it is. */
+    private fun fallBackToMjpeg(reason: String?) {
+        if (!h264) return
+        h264 = false
+        formatButton.text = formatLabel()
+        server?.let { startServer(it.host, it.port) }
+        frameStatus.text = "H.264 failed, using MJPEG: $reason"
+        frameSize = ""
     }
 
     private fun detectCameras(): String {
@@ -323,9 +352,18 @@ class MainActivity : ComponentActivity() {
         val rotation = Matrix().apply { postRotate(it.imageInfo.rotationDegrees.toFloat()) }
         val turned = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, rotation, true)
         val upright = cropToStream(turned)
-        val jpeg = ByteArrayOutputStream()
-        upright.compress(Bitmap.CompressFormat.JPEG, 80, jpeg)
-        server?.publish(jpeg.toByteArray())
+        when (val target = server) {
+            is H264Server -> try {
+                target.encode(upright)
+            } catch (e: Exception) {
+                runOnUiThread { if (server === target) fallBackToMjpeg(e.message) }
+            }
+            is MjpegServer -> {
+                val jpeg = ByteArrayOutputStream()
+                upright.compress(Bitmap.CompressFormat.JPEG, 80, jpeg)
+                target.publish(jpeg.toByteArray())
+            }
+        }
         val size = "${upright.width}x${upright.height}"
         if (size != frameSize) {
             frameSize = size

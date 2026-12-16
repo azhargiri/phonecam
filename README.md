@@ -22,3 +22,14 @@ held, and is center-cropped if the two differ. Higher resolutions add delay. Rel
 **Listen address** defaults to `127.0.0.1` (USB with `adb forward`). Choose `0.0.0.0`, a phone
 IP or a custom IPv4 address to view over a network. The stream has no password or encryption,
 so use network addresses only on networks you trust.
+
+## Formats
+
+**Format** switches between H.264 (default) and MJPEG. The `http://` browser instructions above
+apply to MJPEG only. H.264 is a raw stream over TCP, so a browser cannot open it:
+
+    ffplay -f h264 -framerate 60 -fflags nobuffer -flags low_delay -framedrop tcp://localhost:8080
+
+In OBS, add a Media Source, clear **Local File**, set the input to `tcp://localhost:8080` and the
+input format to `h264`. Over USB, run `adb forward` first. Over Wi-Fi, use the phone's address.
+H.264 frames are limited to 1920 on the long side. If the encoder fails, the app uses MJPEG.
