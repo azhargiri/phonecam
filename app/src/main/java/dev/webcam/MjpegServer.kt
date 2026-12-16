@@ -9,7 +9,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
 
 /** Serves the latest JPEG frame as an MJPEG stream. Slow clients skip frames. */
-class MjpegServer(val port: Int) {
+class MjpegServer(val host: String, val port: Int) {
     private val clients = ConcurrentHashMap.newKeySet<Socket>()
     private val lock = Object()
     private var frame: ByteArray? = null
@@ -21,8 +21,8 @@ class MjpegServer(val port: Int) {
     fun start() {
         val server = ServerSocket()
         server.reuseAddress = true
-        // Loopback only: reachable through `adb forward`, not from the network.
-        server.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 4)
+        // No authentication: any address other than loopback exposes the camera to that network.
+        server.bind(InetSocketAddress(InetAddress.getByName(host), port), 4)
         socket = server
         running = true
         thread(name = "mjpeg-accept") {

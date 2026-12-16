@@ -1,6 +1,10 @@
 package dev.webcam
 
 import android.Manifest
+import java.net.NetworkInterface
+import java.net.Inet4Address
+import android.widget.Toast
+import android.util.Patterns
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
@@ -35,6 +39,8 @@ import androidx.core.content.ContextCompat
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.concurrent.Executors
+
+private const val LOOPBACK = "127.0.0.1"
 
 class MainActivity : ComponentActivity() {
     @Volatile private var server: MjpegServer? = null
@@ -79,6 +85,10 @@ class MainActivity : ComponentActivity() {
                     }.show()
             }
         }
+        val addressButton = Button(this).apply {
+            text = "Listen address"
+            setOnClickListener { chooseAddress() }
+        }
         val orientationButton = Button(this).apply {
             text = "Portrait / Landscape"
             setOnClickListener {
@@ -98,7 +108,7 @@ class MainActivity : ComponentActivity() {
             setOnClickListener {
                 val port = portInput.text.toString().toIntOrNull()
                 if (port == null || port !in 1024..65535) portInput.error = "Enter 1024-65535"
-                else if (startServer(port)) prefs.edit().putInt("port", port).apply()
+                else if (startServer(server?.host ?: LOOPBACK, port)) prefs.edit().putInt("port", port).apply()
             }
         }
         val switch = Button(this).apply {
@@ -111,7 +121,7 @@ class MainActivity : ComponentActivity() {
         }
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            listOf(status, switch, resolutionButton, orientationButton, portInput, apply,
+            listOf(status, switch, resolutionButton, orientationButton, addressButton, portInput, apply,
                 portStatus, frameStatus).forEach { addView(it) }
         }
         controls = ScrollView(this).apply { addView(column) }
@@ -121,7 +131,10 @@ class MainActivity : ComponentActivity() {
         }
         arrange()
         setContentView(root)
-        startServer(prefs.getInt("port", 8080))
+        val port = prefs.getInt("port", 8080)
+        val host = prefs.getString("address", LOOPBACK)!!
+        // A saved Wi-Fi address may be gone; fall back to USB only.
+        if (!startServer(host, port)) startServer(LOOPBACK, port)
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
             startCamera()
         else permission.launch(Manifest.permission.CAMERA)
@@ -175,19 +188,77 @@ class MainActivity : ComponentActivity() {
             .build()
     }
 
-    /** Starts a server on the new port before stopping the old one, so a failure keeps the stream. */
-    private fun startServer(port: Int): Boolean {
+    /** IPv4 addresses the phone currently has, excluding loopback. */
+    private fun localAddresses(): List<String> =
+        NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+            .filter { it.isUp && !it.isLoopback }
+            .flatMap { it.inetAddresses.toList() }
+            .filterIsInstance<Inet4Address>()
+            .mapNotNull { it.hostAddress }
+
+    private fun chooseAddress() {
+        val hosts = listOf(LOOPBACK, "0.0.0.0") + localAddresses()
+        val labels = hosts.map {
+            when (it) {
+                LOOPBACK -> "$it (USB only)"
+                "0.0.0.0" -> "$it (all networks and USB)"
+                else -> "$it (this network)"
+            }
+        } + "Custom..."
+        AlertDialog.Builder(this)
+            .setTitle("Listen address")
+            .setItems(labels.toTypedArray()) { _, i ->
+                if (i < hosts.size) useAddress(hosts[i]) else enterAddress()
+            }.show()
+    }
+
+    private fun enterAddress() {
+        val input = EditText(this).apply { hint = "IPv4 address of this phone" }
+        AlertDialog.Builder(this)
+            .setTitle("Custom address")
+            .setView(input)
+            .setPositiveButton("Use") { _, _ ->
+                val host = input.text.toString().trim()
+                // Literal addresses only: a host name lookup is not allowed on the UI thread.
+                if (Patterns.IP_ADDRESS.matcher(host).matches()) useAddress(host)
+                else Toast.makeText(this, "Not a valid IPv4 address", Toast.LENGTH_LONG).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun useAddress(host: String) {
+        if (startServer(host, server?.port ?: getPreferences(MODE_PRIVATE).getInt("port", 8080)))
+            getPreferences(MODE_PRIVATE).edit().putString("address", host).apply()
+    }
+
+    /** Restarts the server; if the new address or port fails, the previous one is restored. */
+    private fun startServer(host: String, port: Int): Boolean {
         val old = server
-        if (old?.port == port) return true
+        if (old?.host == host && old.port == port) return true
+        // Stop first: 0.0.0.0 and a specific address cannot both hold the same port.
+        old?.stop()
         return try {
-            server = MjpegServer(port).also { it.start() }
-            old?.stop()
-            portStatus.text = "Streaming on port $port: adb forward tcp:$port tcp:$port"
+            server = MjpegServer(host, port).also { it.start() }
+            showAddress(host, port)
             true
         } catch (e: IOException) {
-            val kept = old?.let { ", still on ${it.port}" } ?: ""
-            portStatus.text = "Cannot use port $port$kept: ${e.message}"
+            server = old?.let {
+                try { MjpegServer(it.host, it.port).apply { start() } } catch (_: IOException) { null }
+            }
+            val kept = server?.let { ", still on ${it.host}:${it.port}" } ?: ""
+            portStatus.text = "Cannot listen on $host:$port$kept: ${e.message}"
             false
+        }
+    }
+
+    private fun showAddress(host: String, port: Int) {
+        val warning = "\nNo password: anyone on the network can watch."
+        portStatus.text = when (host) {
+            LOOPBACK -> "USB: adb forward tcp:$port tcp:$port, then open http://localhost:$port"
+            "0.0.0.0" -> "Open " + localAddresses().joinToString(" or ") { "http://$it:$port" }
+                .ifEmpty { "port $port (no network)" } + warning
+            else -> "Open http://$host:$port" + warning
         }
     }
 
