@@ -2,26 +2,34 @@ package dev.webcam
 
 import android.util.Log
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.net.ServerSocket
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
 
 /** Serves the latest JPEG frame as an MJPEG stream. Slow clients skip frames. */
-class MjpegServer(private val port: Int = 8080) {
+class MjpegServer(val port: Int) {
+    private val clients = ConcurrentHashMap.newKeySet<Socket>()
     private val lock = Object()
     private var frame: ByteArray? = null
     private var sequence = 0L
     @Volatile private var running = false
     private var socket: ServerSocket? = null
 
+    /** Binds right away and throws if the port is unavailable. */
     fun start() {
+        val server = ServerSocket()
+        server.reuseAddress = true
+        // Loopback only: reachable through `adb forward`, not from the network.
+        server.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 4)
+        socket = server
         running = true
         thread(name = "mjpeg-accept") {
             try {
-                // Loopback only: reachable through `adb forward`, not from the network.
-                val server = ServerSocket(port, 4, InetAddress.getByName("127.0.0.1"))
-                socket = server
                 while (running) {
                     val client = server.accept()
+                    clients.add(client)
                     thread(name = "mjpeg-client") { serve(client) }
                 }
             } catch (e: Exception) {
@@ -36,7 +44,7 @@ class MjpegServer(private val port: Int = 8080) {
         lock.notifyAll()
     }
 
-    private fun serve(client: java.net.Socket) {
+    private fun serve(client: Socket) {
         try {
             client.use {
                 val reader = it.getInputStream().bufferedReader()
@@ -60,12 +68,15 @@ class MjpegServer(private val port: Int = 8080) {
             }
         } catch (e: Exception) {
             Log.d("MjpegServer", "client disconnected: ${e.message}")
+        } finally {
+            clients.remove(client)
         }
     }
 
     fun stop() {
         running = false
         socket?.close()
+        clients.forEach { it.close() }
         synchronized(lock) { lock.notifyAll() }
     }
 }

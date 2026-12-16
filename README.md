@@ -11,3 +11,6 @@ The app streams only while it is running; keep it in the foreground.
 Requires Android 10 (API 29) or newer.
 
 See [BUILD.md](BUILD.md) for the build guide.
+
+The default port is 8080. To change it, enter a new one in the app, tap **Apply port**,
+and use that number in `adb forward` and the URL.

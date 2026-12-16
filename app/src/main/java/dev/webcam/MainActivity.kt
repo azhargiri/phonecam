@@ -7,8 +7,10 @@ import android.graphics.Matrix
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.os.Bundle
+import android.text.InputType
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
@@ -21,10 +23,12 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
-    private val server = MjpegServer()
+    @Volatile private var server: MjpegServer? = null
+    private lateinit var portStatus: TextView
     private val analyzerThread = Executors.newSingleThreadExecutor()
     private lateinit var preview: PreviewView
     private lateinit var status: TextView
@@ -40,6 +44,21 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         status = TextView(this)
         preview = PreviewView(this)
+        portStatus = TextView(this)
+        val prefs = getPreferences(MODE_PRIVATE)
+        val portInput = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            hint = "Port (1024-65535)"
+            setText(prefs.getInt("port", 8080).toString())
+        }
+        val apply = Button(this).apply {
+            text = "Apply port"
+            setOnClickListener {
+                val port = portInput.text.toString().toIntOrNull()
+                if (port == null || port !in 1024..65535) portInput.error = "Enter 1024-65535"
+                else if (startServer(port)) prefs.edit().putInt("port", port).apply()
+            }
+        }
         val switch = Button(this).apply {
             text = "Switch camera"
             setOnClickListener {
@@ -52,12 +71,31 @@ class MainActivity : ComponentActivity() {
             orientation = LinearLayout.VERTICAL
             addView(status)
             addView(switch)
+            addView(portInput)
+            addView(apply)
+            addView(portStatus)
             addView(preview, LinearLayout.LayoutParams(-1, 0, 1f))
         })
-        server.start()
+        startServer(prefs.getInt("port", 8080))
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
             startCamera()
         else permission.launch(Manifest.permission.CAMERA)
+    }
+
+    /** Starts a server on the new port before stopping the old one, so a failure keeps the stream. */
+    private fun startServer(port: Int): Boolean {
+        val old = server
+        if (old?.port == port) return true
+        return try {
+            server = MjpegServer(port).also { it.start() }
+            old?.stop()
+            portStatus.text = "Streaming on port $port: adb forward tcp:$port tcp:$port"
+            true
+        } catch (e: IOException) {
+            val kept = old?.let { ", still on ${it.port}" } ?: ""
+            portStatus.text = "Cannot use port $port$kept: ${e.message}"
+            false
+        }
     }
 
     private fun detectCameras(): String {
@@ -102,11 +140,11 @@ class MainActivity : ComponentActivity() {
         val upright = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, rotation, true)
         val jpeg = ByteArrayOutputStream()
         upright.compress(Bitmap.CompressFormat.JPEG, 80, jpeg)
-        server.publish(jpeg.toByteArray())
+        server?.publish(jpeg.toByteArray())
     }
 
     override fun onDestroy() {
-        server.stop()
+        server?.stop()
         analyzerThread.shutdown()
         super.onDestroy()
     }

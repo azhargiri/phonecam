@@ -45,3 +45,6 @@ The APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 - **Unsupported Java or class file version:** set the Gradle JDK to 17.
 - **Device not listed or unauthorized:** run `adb devices` and accept the prompt on the phone.
 - **Page does not load:** keep the app in the foreground and run `adb forward` again after reconnecting.
+
+The default port is 8080. To change it, enter a new one in the app, tap **Apply port**,
+and use that number in `adb forward` and the URL.
