@@ -1,6 +1,16 @@
 package dev.webcam
 
 import android.Manifest
+import androidx.camera.core.resolutionselector.ResolutionStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import android.widget.ScrollView
+import android.view.Surface
+import android.util.Size
+import android.graphics.ImageFormat
+import android.content.res.Configuration
+import android.content.pm.ActivityInfo
+import android.app.AlertDialog
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Matrix
@@ -33,6 +43,12 @@ class MainActivity : ComponentActivity() {
     private lateinit var preview: PreviewView
     private lateinit var status: TextView
     private var lensFacing = CameraSelector.LENS_FACING_BACK
+    private var analysis: ImageAnalysis? = null
+    private var resolution = "VGA"
+    private var frameSize = ""
+    private lateinit var root: LinearLayout
+    private lateinit var controls: ScrollView
+    private lateinit var frameStatus: TextView
 
     private val permission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -45,7 +61,33 @@ class MainActivity : ComponentActivity() {
         status = TextView(this)
         preview = PreviewView(this)
         portStatus = TextView(this)
+        frameStatus = TextView(this)
         val prefs = getPreferences(MODE_PRIVATE)
+        resolution = prefs.getString("resolution", resolution)!!
+        requestedOrientation = prefs.getInt("orientation", ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
+        val resolutionButton = Button(this).apply {
+            text = "Resolution: $resolution"
+            setOnClickListener {
+                val options = resolutionOptions()
+                val labels = options.map { (name, s) -> "$name (${s.width}x${s.height})" }
+                AlertDialog.Builder(this@MainActivity)
+                    .setItems(labels.toTypedArray()) { _, i ->
+                        resolution = options.keys.elementAt(i)
+                        text = "Resolution: $resolution"
+                        prefs.edit().putString("resolution", resolution).apply()
+                        startCamera()
+                    }.show()
+            }
+        }
+        val orientationButton = Button(this).apply {
+            text = "Portrait / Landscape"
+            setOnClickListener {
+                val next = if (resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT)
+                    ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                prefs.edit().putInt("orientation", next).apply()
+                requestedOrientation = next
+            }
+        }
         val portInput = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
             hint = "Port (1024-65535)"
@@ -67,19 +109,70 @@ class MainActivity : ComponentActivity() {
                 startCamera()
             }
         }
-        setContentView(LinearLayout(this).apply {
+        val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(status)
-            addView(switch)
-            addView(portInput)
-            addView(apply)
-            addView(portStatus)
-            addView(preview, LinearLayout.LayoutParams(-1, 0, 1f))
-        })
+            listOf(status, switch, resolutionButton, orientationButton, portInput, apply,
+                portStatus, frameStatus).forEach { addView(it) }
+        }
+        controls = ScrollView(this).apply { addView(column) }
+        root = LinearLayout(this).apply {
+            addView(controls)
+            addView(preview)
+        }
+        arrange()
+        setContentView(root)
         startServer(prefs.getInt("port", 8080))
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
             startCamera()
         else permission.launch(Manifest.permission.CAMERA)
+    }
+
+    /** Controls above the preview in portrait, beside it in landscape. */
+    private fun arrange() {
+        val portrait = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+        root.orientation = if (portrait) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+        val w = if (portrait) -1 else 0
+        val h = if (portrait) 0 else -1
+        controls.layoutParams = LinearLayout.LayoutParams(w, h, 1f)
+        preview.layoutParams = LinearLayout.LayoutParams(w, h, 1f)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        arrange()
+        preview.post { preview.display?.let { analysis?.targetRotation = it.rotation } }
+    }
+
+    /** Presets the selected camera supports exactly, plus its largest size. */
+    private fun resolutionOptions(): Map<String, Size> {
+        val manager = getSystemService(CameraManager::class.java)
+        val id = manager.cameraIdList.firstOrNull {
+            val facing = manager.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING)
+            (facing == CameraCharacteristics.LENS_FACING_FRONT) ==
+                (lensFacing == CameraSelector.LENS_FACING_FRONT)
+        } ?: return emptyMap()
+        val sizes = manager.getCameraCharacteristics(id)
+            .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+            ?.getOutputSizes(ImageFormat.YUV_420_888) ?: return emptyMap()
+        val options = linkedMapOf("VGA" to Size(640, 480), "HD" to Size(1280, 720),
+            "Full HD" to Size(1920, 1080))
+        options.values.retainAll { it in sizes }
+        sizes.maxByOrNull { it.width.toLong() * it.height }?.let { options["Max"] = it }
+        return options
+    }
+
+    private fun resolutionSelector(): ResolutionSelector {
+        val options = resolutionOptions()
+        val wanted = options[resolution] ?: options["Max"] ?: Size(640, 480)
+        val ratio = if (wanted.width * 3 == wanted.height * 4)
+            AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
+        else AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
+        return ResolutionSelector.Builder()
+            .setAspectRatioStrategy(ratio)
+            .setResolutionStrategy(ResolutionStrategy(wanted,
+                ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
+            .setResolutionFilter { sizes, _ -> sizes.sortedBy { it != wanted } }
+            .build()
     }
 
     /** Starts a server on the new port before stopping the old one, so a failure keeps the stream. */
@@ -122,9 +215,12 @@ class MainActivity : ComponentActivity() {
                 val view = Preview.Builder().build()
                 view.setSurfaceProvider(preview.surfaceProvider)
                 val analysis = ImageAnalysis.Builder()
+                    .setResolutionSelector(resolutionSelector())
+                    .setTargetRotation(preview.display?.rotation ?: Surface.ROTATION_0)
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
                 analysis.setAnalyzer(analyzerThread, ::forward)
+                this.analysis = analysis
                 val selector = CameraSelector.Builder().requireLensFacing(lensFacing).build()
                 provider.unbindAll()
                 provider.bindToLifecycle(this, selector, view, analysis)
@@ -141,6 +237,14 @@ class MainActivity : ComponentActivity() {
         val jpeg = ByteArrayOutputStream()
         upright.compress(Bitmap.CompressFormat.JPEG, 80, jpeg)
         server?.publish(jpeg.toByteArray())
+        val size = "${upright.width}x${upright.height}"
+        if (size != frameSize) {
+            frameSize = size
+            runOnUiThread { frameStatus.text = "Sending $size" }
+        }
+        // Large frames would otherwise pile up until the next garbage collection.
+        if (upright !== raw) upright.recycle()
+        raw.recycle()
     }
 
     override fun onDestroy() {

@@ -14,3 +14,6 @@ See [BUILD.md](BUILD.md) for the build guide.
 
 The default port is 8080. To change it, enter a new one in the app, tap **Apply port**,
 and use that number in `adb forward` and the URL.
+
+Use **Resolution** to pick VGA, HD, Full HD (where supported) or the camera maximum, and
+**Portrait / Landscape** to rotate. Higher resolutions add delay. Reload the viewer after a change.
