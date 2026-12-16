@@ -4,7 +4,7 @@ plugins {
 }
 android {
     namespace = "dev.webcam"
-    compileSdk = 35
+    compileSdk = 34
     defaultConfig {
         applicationId = "dev.webcam"
         minSdk = 29
@@ -19,7 +19,7 @@ android {
     kotlinOptions { jvmTarget = "17" }
 }
 dependencies {
-    val camerax = "1.4.1"
+    val camerax = "1.3.4"
     implementation("androidx.camera:camera-camera2:$camerax")
     implementation("androidx.camera:camera-lifecycle:$camerax")
     implementation("androidx.camera:camera-view:$camerax")

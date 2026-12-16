@@ -2,9 +2,10 @@
 
 ## Requirements
 
-- Android Studio Ladybug (2024.2.1) or newer
-- JDK 17 (bundled with Android Studio)
-- Android SDK Platform 35
+- Android Studio Hedgehog (2023.1.1) or newer
+- JDK 17 (bundled with Android Studio; select it as the Gradle JDK)
+- Gradle 8.2 or newer within 8.x (the wrapper setting uses 8.2)
+- Android SDK Platform 34
 - A phone running Android 10 (API 29) or newer
 
 ## Get the code
@@ -14,17 +15,17 @@
 ## Build with Android Studio
 
 1. Choose **File > Open** and select the `phonecam` folder.
-2. Wait for Gradle sync. The first sync downloads dependencies. Install SDK 35 if prompted.
+2. Wait for Gradle sync. The first sync downloads dependencies. Install SDK 34 if prompted.
 3. If Android Studio offers to upgrade the Android Gradle plugin, skip it.
 4. On the phone, enable Developer options (tap Build number seven times), then USB debugging.
 5. Connect the phone, accept the debugging prompt and press **Run**.
 
 ## Build from the command line
 
-The repository does not include the Gradle wrapper scripts yet. With Gradle 8.9 and JDK 17
+The repository does not include the Gradle wrapper scripts yet. With Gradle 8.2 and JDK 17
 installed, and `ANDROID_HOME` pointing to your Android SDK, generate them once:
 
-    gradle wrapper --gradle-version 8.9
+    gradle wrapper --gradle-version 8.2
 
 Then build and install (on Windows, use `gradlew.bat`):
 
