@@ -33,3 +33,8 @@ apply to MJPEG only. H.264 is a raw stream over TCP, so a browser cannot open it
 In OBS, add a Media Source, clear **Local File**, set the input to `tcp://localhost:8080` and the
 input format to `h264`. Over USB, run `adb forward` first. Over Wi-Fi, use the phone's address.
 H.264 frames are limited to 1920 on the long side. If the encoder fails, the app uses MJPEG.
+
+## Screen
+
+The preview fills the screen. Tap the gear at the top right for settings. The overlay at the
+bottom shows detected cameras, the stream address and the frame size being sent.

@@ -1,6 +1,13 @@
 package dev.webcam
 
 import android.Manifest
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.ViewCompat
+import android.widget.FrameLayout
+import android.view.Gravity
+import android.graphics.Color
 import java.net.NetworkInterface
 import java.net.Inet4Address
 import android.widget.Toast
@@ -13,7 +20,6 @@ import android.view.OrientationEventListener
 import android.view.Surface
 import android.util.Size
 import android.graphics.ImageFormat
-import android.content.res.Configuration
 import android.app.AlertDialog
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -72,8 +78,7 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-    private lateinit var root: LinearLayout
-    private lateinit var controls: ScrollView
+    private lateinit var root: FrameLayout
     private lateinit var frameStatus: TextView
 
     private val permission =
@@ -151,15 +156,52 @@ class MainActivity : ComponentActivity() {
         }
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            listOf(status, switch, resolutionButton, orientationButton, formatButton, addressButton, portInput, apply,
-                portStatus, frameStatus).forEach { addView(it) }
+            val pad = dp(16)
+            setPadding(pad, pad, pad, pad)
+            listOf(switch, resolutionButton, orientationButton, formatButton, addressButton,
+                portInput, apply).forEach { addView(it) }
         }
-        controls = ScrollView(this).apply { addView(column) }
-        root = LinearLayout(this).apply {
-            addView(controls)
-            addView(preview)
+        val settings = AlertDialog.Builder(this)
+            .setTitle("Settings")
+            .setView(ScrollView(this).apply { addView(column) })
+            .setPositiveButton("Close", null)
+            .create()
+
+        val info = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0x99000000.toInt())
+            val pad = dp(8)
+            setPadding(pad, pad, pad, pad)
+            listOf(status, portStatus, frameStatus).forEach {
+                it.setTextColor(Color.WHITE)
+                addView(it)
+            }
         }
-        arrange()
+        val settingsButton = Button(this).apply {
+            text = "\u2699"
+            textSize = 24f
+            contentDescription = "Settings"
+            setTextColor(Color.WHITE)
+            setBackgroundColor(0x99000000.toInt())
+            setOnClickListener { settings.show() }
+        }
+        root = FrameLayout(this).apply {
+            addView(preview, FrameLayout.LayoutParams(-1, -1))
+            addView(info, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+            addView(settingsButton,
+                FrameLayout.LayoutParams(dp(56), dp(56), Gravity.TOP or Gravity.END))
+        }
+        // Keep the overlay and button clear of notches and rounded edges.
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            val safe = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            for (view in listOf(info, settingsButton)) {
+                view.layoutParams = (view.layoutParams as FrameLayout.LayoutParams).apply {
+                    setMargins(safe.left + dp(8), safe.top + dp(8), safe.right + dp(8), safe.bottom + dp(8))
+                }
+            }
+            insets
+        }
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(root)
         val port = prefs.getInt("port", 8080)
         val host = prefs.getString("address", LOOPBACK)!!
@@ -170,19 +212,16 @@ class MainActivity : ComponentActivity() {
         else permission.launch(Manifest.permission.CAMERA)
     }
 
-    /** Controls above the preview in portrait, beside it in landscape. */
-    private fun arrange() {
-        val portrait = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
-        root.orientation = if (portrait) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-        val w = if (portrait) -1 else 0
-        val h = if (portrait) 0 else -1
-        controls.layoutParams = LinearLayout.LayoutParams(w, h, 1f)
-        preview.layoutParams = LinearLayout.LayoutParams(w, h, 1f)
-    }
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        arrange()
+    /** Hides the system bars again whenever the window regains focus, e.g. after a dialog. */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) return
+        WindowInsetsControllerCompat(window, root).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
     }
 
     /** Presets the selected camera supports exactly, plus its largest size. */
