@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 import android.media.MediaCodec
 import android.media.MediaCodecInfo.CodecCapabilities
-import android.media.MediaCodecInfo.CodecProfileLevel
 import android.media.MediaFormat
 import android.os.Bundle
 import android.util.Log
@@ -27,6 +26,7 @@ class H264Server(override val host: String, override val port: Int) : StreamServ
     private val clients = ConcurrentHashMap.newKeySet<Client>()
     @Volatile private var running = false
     private var socket: ServerSocket? = null
+    private var acceptor: Thread? = null
     private var codec: MediaCodec? = null
     private var surface: Surface? = null
     private var width = 0
@@ -38,7 +38,7 @@ class H264Server(override val host: String, override val port: Int) : StreamServ
         server.bind(InetSocketAddress(InetAddress.getByName(host), port), 4)
         socket = server
         running = true
-        thread(name = "h264-accept") {
+        acceptor = thread(name = "h264-accept") {
             try {
                 while (running) {
                     val client = Client(server.accept())
@@ -92,8 +92,6 @@ class H264Server(override val host: String, override val port: Int) : StreamServ
             setInteger(MediaFormat.KEY_BIT_RATE, w * h * 4)
             setInteger(MediaFormat.KEY_FRAME_RATE, 30)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-            setInteger(MediaFormat.KEY_PROFILE, CodecProfileLevel.AVCProfileBaseline)
-            setInteger(MediaFormat.KEY_LEVEL, CodecProfileLevel.AVCLevel41)
             setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
             setInteger(MediaFormat.KEY_LATENCY, 1)
             setInteger(MediaFormat.KEY_PRIORITY, 0)
@@ -102,7 +100,7 @@ class H264Server(override val host: String, override val port: Int) : StreamServ
         clients.forEach { it.queue.clear(); it.needsKeyFrame = true }
         val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
         codec = encoder
-        encoder.setCallback(object : MediaCodec.Callback() {
+        val callback = object : MediaCodec.Callback() {
             private var config = ByteArray(0)
 
             override fun onOutputBufferAvailable(c: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
@@ -124,8 +122,19 @@ class H264Server(override val host: String, override val port: Int) : StreamServ
             override fun onError(c: MediaCodec, e: MediaCodec.CodecException) {
                 Log.e("H264Server", "encoder error", e)
             }
-        })
-        encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        }
+        encoder.setCallback(callback)
+        try {
+            encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        } catch (e: Exception) {
+            // Retry without the optional low-latency hints, which some encoders reject.
+            Log.w("H264Server", "retrying with a basic format", e)
+            encoder.reset()
+            listOf(MediaFormat.KEY_MAX_B_FRAMES, MediaFormat.KEY_LATENCY, MediaFormat.KEY_PRIORITY)
+                .forEach { format.removeKey(it) }
+            encoder.setCallback(callback)
+            encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        }
         surface = encoder.createInputSurface()
         encoder.start()
         width = w
@@ -162,15 +171,15 @@ class H264Server(override val host: String, override val port: Int) : StreamServ
         height = 0
     }
 
-    @Synchronized
     override fun stop() {
         running = false
         socket?.close()
+        acceptor?.join(500)
         clients.forEach {
             it.socket.close()
             it.queue.clear()
             it.queue.offer(ByteArray(0)) // wakes the writer so it can exit
         }
-        releaseEncoder()
+        synchronized(this) { releaseEncoder() }
     }
 }

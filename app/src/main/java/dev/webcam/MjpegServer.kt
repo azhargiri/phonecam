@@ -16,6 +16,7 @@ class MjpegServer(override val host: String, override val port: Int) : StreamSer
     private var sequence = 0L
     @Volatile private var running = false
     private var socket: ServerSocket? = null
+    private var acceptor: Thread? = null
 
     /** Binds right away and throws if the port is unavailable. */
     override fun start() {
@@ -25,7 +26,7 @@ class MjpegServer(override val host: String, override val port: Int) : StreamSer
         server.bind(InetSocketAddress(InetAddress.getByName(host), port), 4)
         socket = server
         running = true
-        thread(name = "mjpeg-accept") {
+        acceptor = thread(name = "mjpeg-accept") {
             try {
                 while (running) {
                     val client = server.accept()
@@ -79,6 +80,7 @@ class MjpegServer(override val host: String, override val port: Int) : StreamSer
     override fun stop() {
         running = false
         socket?.close()
+        acceptor?.join(500)
         clients.forEach { it.close() }
         synchronized(lock) { lock.notifyAll() }
     }

@@ -273,7 +273,10 @@ class MainActivity : ComponentActivity() {
             true
         } catch (e: IOException) {
             server = old?.let {
-                try { createServer(it.host, it.port).apply { start() } } catch (_: IOException) { null }
+                try {
+                    (if (it is H264Server) H264Server(it.host, it.port) else MjpegServer(it.host, it.port))
+                        .apply { start() }
+                } catch (_: IOException) { null }
             }
             val kept = server?.let { ", still on ${it.host}:${it.port}" } ?: ""
             portStatus.text = "Cannot listen on $host:$port$kept: ${e.message}"
@@ -304,7 +307,7 @@ class MainActivity : ComponentActivity() {
         h264 = false
         formatButton.text = formatLabel()
         server?.let { startServer(it.host, it.port) }
-        frameStatus.text = "H.264 failed, using MJPEG: $reason"
+        portStatus.append("\nH.264 failed, using MJPEG: $reason")
         frameSize = ""
     }
 
@@ -356,7 +359,7 @@ class MainActivity : ComponentActivity() {
             is H264Server -> try {
                 target.encode(upright)
             } catch (e: Exception) {
-                runOnUiThread { if (server === target) fallBackToMjpeg(e.message) }
+                runOnUiThread { if (server === target) fallBackToMjpeg(e.toString()) }
             }
             is MjpegServer -> {
                 val jpeg = ByteArrayOutputStream()
