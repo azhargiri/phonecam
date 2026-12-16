@@ -9,11 +9,11 @@ import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import android.widget.ScrollView
+import android.view.OrientationEventListener
 import android.view.Surface
 import android.util.Size
 import android.graphics.ImageFormat
 import android.content.res.Configuration
-import android.content.pm.ActivityInfo
 import android.app.AlertDialog
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -52,6 +52,24 @@ class MainActivity : ComponentActivity() {
     private var analysis: ImageAnalysis? = null
     private var resolution = "VGA"
     private var frameSize = ""
+    @Volatile private var streamLandscape = false
+    private var deviceRotation = Surface.ROTATION_0
+
+    /** Tracks how the phone is physically held, even with auto-rotate off. */
+    private val orientationListener by lazy {
+        object : OrientationEventListener(this) {
+            override fun onOrientationChanged(angle: Int) {
+                if (angle == ORIENTATION_UNKNOWN) return
+                deviceRotation = when (angle) {
+                    in 45..134 -> Surface.ROTATION_270
+                    in 135..224 -> Surface.ROTATION_180
+                    in 225..314 -> Surface.ROTATION_90
+                    else -> Surface.ROTATION_0
+                }
+                analysis?.targetRotation = deviceRotation
+            }
+        }
+    }
     private lateinit var root: LinearLayout
     private lateinit var controls: ScrollView
     private lateinit var frameStatus: TextView
@@ -70,7 +88,7 @@ class MainActivity : ComponentActivity() {
         frameStatus = TextView(this)
         val prefs = getPreferences(MODE_PRIVATE)
         resolution = prefs.getString("resolution", resolution)!!
-        requestedOrientation = prefs.getInt("orientation", ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
+        streamLandscape = prefs.getBoolean("streamLandscape", false)
         val resolutionButton = Button(this).apply {
             text = "Resolution: $resolution"
             setOnClickListener {
@@ -89,13 +107,13 @@ class MainActivity : ComponentActivity() {
             text = "Listen address"
             setOnClickListener { chooseAddress() }
         }
+        fun streamLabel() = "Stream: " + if (streamLandscape) "Landscape" else "Portrait"
         val orientationButton = Button(this).apply {
-            text = "Portrait / Landscape"
+            text = streamLabel()
             setOnClickListener {
-                val next = if (resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT)
-                    ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                prefs.edit().putInt("orientation", next).apply()
-                requestedOrientation = next
+                streamLandscape = !streamLandscape
+                prefs.edit().putBoolean("streamLandscape", streamLandscape).apply()
+                text = streamLabel()
             }
         }
         val portInput = EditText(this).apply {
@@ -153,7 +171,6 @@ class MainActivity : ComponentActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         arrange()
-        preview.post { preview.display?.let { analysis?.targetRotation = it.rotation } }
     }
 
     /** Presets the selected camera supports exactly, plus its largest size. */
@@ -287,7 +304,7 @@ class MainActivity : ComponentActivity() {
                 view.setSurfaceProvider(preview.surfaceProvider)
                 val analysis = ImageAnalysis.Builder()
                     .setResolutionSelector(resolutionSelector())
-                    .setTargetRotation(preview.display?.rotation ?: Surface.ROTATION_0)
+                    .setTargetRotation(deviceRotation)
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
                 analysis.setAnalyzer(analyzerThread, ::forward)
@@ -304,7 +321,8 @@ class MainActivity : ComponentActivity() {
     private fun forward(image: ImageProxy) = image.use {
         val raw = it.toBitmap()
         val rotation = Matrix().apply { postRotate(it.imageInfo.rotationDegrees.toFloat()) }
-        val upright = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, rotation, true)
+        val turned = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, rotation, true)
+        val upright = cropToStream(turned)
         val jpeg = ByteArrayOutputStream()
         upright.compress(Bitmap.CompressFormat.JPEG, 80, jpeg)
         server?.publish(jpeg.toByteArray())
@@ -314,8 +332,33 @@ class MainActivity : ComponentActivity() {
             runOnUiThread { frameStatus.text = "Sending $size" }
         }
         // Large frames would otherwise pile up until the next garbage collection.
-        if (upright !== raw) upright.recycle()
+        if (upright !== turned) upright.recycle()
+        if (turned !== raw) turned.recycle()
         raw.recycle()
+    }
+
+    /** Center-crops when the stream shape differs from how the phone is held. */
+    private fun cropToStream(source: Bitmap): Bitmap {
+        val w = source.width
+        val h = source.height
+        if (streamLandscape == (w > h)) return source
+        return if (streamLandscape) {
+            val height = w * w / h
+            Bitmap.createBitmap(source, 0, (h - height) / 2, w, height)
+        } else {
+            val width = h * h / w
+            Bitmap.createBitmap(source, (w - width) / 2, 0, width, h)
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        orientationListener.enable()
+    }
+
+    override fun onStop() {
+        orientationListener.disable()
+        super.onStop()
     }
 
     override fun onDestroy() {
