@@ -55,3 +55,17 @@ and use that number in `adb forward` and the URL.
 - Test in Chrome or Firefox first.
 - OBS: use a Browser source. A Media source buffers network input.
 - VLC: `vlc --network-caching=100 http://localhost:8080`
+
+## Release on GitHub
+
+Open **Actions > Release > Run workflow**, enter a tag (for example `v0.1`) and run it.
+The workflow builds the APK and attaches it to a new GitHub release.
+
+To publish a signed release APK, add these repository secrets (Settings > Secrets and variables > Actions):
+
+- `ANDROID_KEYSTORE_BASE64` (output of `base64 -w0 release.jks`)
+- `ANDROID_KEYSTORE_PASSWORD`
+- `ANDROID_KEY_ALIAS`
+- `ANDROID_KEY_PASSWORD` (optional; defaults to the keystore password)
+
+Without them the workflow publishes a debug-signed APK instead.
