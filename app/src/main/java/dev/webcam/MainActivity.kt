@@ -146,6 +146,16 @@ class MainActivity : ComponentActivity() {
                 startCamera()
             }
         }
+        fun previewLabel() = "Preview: " + if (pipeline.fillScreen) "Fill screen (cropped)" else "Full size (uncropped)"
+        pipeline.fillScreen = prefs.getBoolean("previewFill", true)
+        val previewButton = Button(this).apply {
+            text = previewLabel()
+            setOnClickListener {
+                pipeline.fillScreen = !pipeline.fillScreen
+                prefs.edit().putBoolean("previewFill", pipeline.fillScreen).apply()
+                text = previewLabel()
+            }
+        }
         val addressButton = Button(this).apply {
             text = "Listen address"
             setOnClickListener { chooseAddress() }
@@ -185,7 +195,7 @@ class MainActivity : ComponentActivity() {
             orientation = LinearLayout.VERTICAL
             val pad = dp(16)
             setPadding(pad, pad, pad, pad)
-            listOf(switch, resolutionButton, orientationButton, formatButton, addressButton,
+            listOf(switch, resolutionButton, orientationButton, formatButton, previewButton, addressButton,
                 portInput, apply).forEach { addView(it) }
         }
         val settings = AlertDialog.Builder(this)

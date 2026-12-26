@@ -40,3 +40,6 @@ The preview fills the screen. Tap the gear at the top right for settings. The ov
 bottom shows detected cameras, the stream address and the frame size being sent.
 
 In H.264 mode frames stay on the GPU from camera to encoder. MJPEG still copies each frame to memory.
+
+**Preview** switches the on-screen preview between filling the screen (edges cropped) and showing the
+whole camera frame (black bars). It does not change what is streamed.

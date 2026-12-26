@@ -37,6 +37,7 @@ class GlPipeline(
     @Volatile var sensorDegrees = 90
     @Volatile var front = false
     @Volatile var streamLandscape = false
+    @Volatile var fillScreen = true // preview only: crop to fill, or show the whole frame
 
     private val thread = HandlerThread("gl").apply { start() }
     private val handler = Handler(thread.looper)
@@ -180,7 +181,7 @@ class GlPipeline(
                 val rot = relative(deviceRotation)
                 val sideways = rot % 180 != 0
                 if (pw > 0 && ph > 0) render(previewSurface, input, pw, ph, rot,
-                    if (sideways) input.height else input.width, if (sideways) input.width else input.height)
+                    if (sideways) input.height else input.width, if (sideways) input.width else input.height, fillScreen)
                 EGL14.eglSwapBuffers(display, previewSurface)
             }
             if (sent.width > 0) {
@@ -194,13 +195,13 @@ class GlPipeline(
     }
 
     /** Draws the camera texture rotated upright and scaled to cover the output (center-crop). */
-    private fun render(target: EGLSurface, input: Input, ow: Int, oh: Int, rot: Int, rw: Int, rh: Int) {
+    private fun render(target: EGLSurface, input: Input, ow: Int, oh: Int, rot: Int, rw: Int, rh: Int, fill: Boolean = true) {
         EGL14.eglMakeCurrent(display, target, target, context)
         EGL14.eglSwapInterval(display, 0)
         GLES20.glViewport(0, 0, ow, oh)
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-        val cover = maxOf(ow.toFloat() / rw, oh.toFloat() / rh)
+        val cover = if (fill) maxOf(ow.toFloat() / rw, oh.toFloat() / rh) else minOf(ow.toFloat() / rw, oh.toFloat() / rh)
         Matrix.setIdentityM(mvp, 0)
         Matrix.scaleM(mvp, 0, cover / (ow / 2f), cover / (oh / 2f), 1f)
         Matrix.rotateM(mvp, 0, -rot.toFloat(), 0f, 0f, 1f)
