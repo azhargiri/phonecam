@@ -1,12 +1,14 @@
 package dev.webcam
 
 import android.graphics.Bitmap
-import android.graphics.Rect
+import android.graphics.Matrix
+import android.graphics.Paint
 import android.media.MediaCodec
 import android.media.MediaCodecInfo.CodecCapabilities
 import android.media.MediaFormat
 import android.os.Bundle
 import android.util.Log
+import android.util.Size
 import android.view.Surface
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -19,7 +21,7 @@ import kotlin.concurrent.thread
 /** Raw H.264 (Annex B) over TCP, encoded by the phone's MediaCodec encoder. */
 class H264Server(override val host: String, override val port: Int) : StreamServer {
     private class Client(val socket: Socket) {
-        val queue = ArrayBlockingQueue<ByteArray>(8)
+        val queue = ArrayBlockingQueue<ByteArray>(3)
         @Volatile var needsKeyFrame = true
     }
 
@@ -67,22 +69,40 @@ class H264Server(override val host: String, override val port: Int) : StreamServ
         }
     }
 
-    /** Draws one frame into the encoder, recreating it when the frame size changes. */
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+
+    /**
+     * Draws one camera frame into the encoder, rotated upright and cropped to the stream shape
+     * in a single pass, and recreates the encoder when the output size changes.
+     */
     @Synchronized
-    fun encode(frame: Bitmap) {
-        if (!running) return
+    fun encode(frame: Bitmap, rotation: Int, landscape: Boolean): Size {
+        if (!running) return Size(width, height)
+        val sideways = rotation % 180 != 0
+        val rw = if (sideways) frame.height else frame.width
+        val rh = if (sideways) frame.width else frame.height
+        var cw = rw
+        var ch = rh
+        if (landscape != (rw > rh)) { if (landscape) ch = rw * rw / rh else cw = rh * rh / rw }
         // Cap the long side at 1920 and keep both sides even, as AVC encoders expect.
-        val scale = minOf(1f, 1920f / maxOf(frame.width, frame.height))
-        val w = (frame.width * scale).toInt() and 1.inv()
-        val h = (frame.height * scale).toInt() and 1.inv()
+        val scale = minOf(1f, 1920f / maxOf(cw, ch))
+        val w = (cw * scale).toInt() and 1.inv()
+        val h = (ch * scale).toInt() and 1.inv()
         if (w != width || h != height) createEncoder(w, h)
-        val target = surface ?: return
+        val target = surface ?: return Size(w, h)
+        val matrix = Matrix().apply {
+            postTranslate(-frame.width / 2f, -frame.height / 2f)
+            postRotate(rotation.toFloat())
+            postTranslate(rw / 2f - (rw - cw) / 2f, rh / 2f - (rh - ch) / 2f)
+            postScale(w / cw.toFloat(), h / ch.toFloat())
+        }
         val canvas = target.lockHardwareCanvas()
         try {
-            canvas.drawBitmap(frame, null, Rect(0, 0, w, h), null)
+            canvas.drawBitmap(frame, matrix, paint)
         } finally {
             target.unlockCanvasAndPost(canvas)
         }
+        return Size(w, h)
     }
 
     private fun createEncoder(w: Int, h: Int) {
@@ -92,6 +112,7 @@ class H264Server(override val host: String, override val port: Int) : StreamServ
             setInteger(MediaFormat.KEY_BIT_RATE, w * h * 4)
             setInteger(MediaFormat.KEY_FRAME_RATE, 30)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+            setInteger(MediaFormat.KEY_BITRATE_MODE, CodecCapabilities.BITRATE_MODE_CBR)
             setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
             setInteger(MediaFormat.KEY_LATENCY, 1)
             setInteger(MediaFormat.KEY_PRIORITY, 0)
@@ -130,7 +151,7 @@ class H264Server(override val host: String, override val port: Int) : StreamServ
             // Retry without the optional low-latency hints, which some encoders reject.
             Log.w("H264Server", "retrying with a basic format", e)
             encoder.reset()
-            listOf(MediaFormat.KEY_MAX_B_FRAMES, MediaFormat.KEY_LATENCY, MediaFormat.KEY_PRIORITY)
+            listOf(MediaFormat.KEY_BITRATE_MODE, MediaFormat.KEY_MAX_B_FRAMES, MediaFormat.KEY_LATENCY, MediaFormat.KEY_PRIORITY)
                 .forEach { format.removeKey(it) }
             encoder.setCallback(callback)
             encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
@@ -147,7 +168,9 @@ class H264Server(override val host: String, override val port: Int) : StreamServ
             if (client.needsKeyFrame) {
                 if (!keyFrame) continue
                 client.needsKeyFrame = false
-                client.queue.offer(config)
+                // Parameter sets and the first key frame go out as one write.
+                client.queue.offer(config + data)
+                continue
             }
             if (!client.queue.offer(data)) {
                 client.queue.clear()

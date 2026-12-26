@@ -27,6 +27,7 @@ import android.graphics.Matrix
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.InputType
 import android.view.WindowManager
 import android.widget.Button
@@ -59,7 +60,9 @@ class MainActivity : ComponentActivity() {
     private var lensFacing = CameraSelector.LENS_FACING_BACK
     private var analysis: ImageAnalysis? = null
     private var resolution = "VGA"
-    private var frameSize = ""
+    private var avgAge = 0f
+    private var avgWork = 0f
+    private var lastReport = 0L
     @Volatile private var streamLandscape = false
     private var deviceRotation = Surface.ROTATION_0
 
@@ -347,7 +350,6 @@ class MainActivity : ComponentActivity() {
         formatButton.text = formatLabel()
         server?.let { startServer(it.host, it.port) }
         portStatus.append("\nH.264 failed, using MJPEG: $reason")
-        frameSize = ""
     }
 
     private fun detectCameras(): String {
@@ -374,6 +376,7 @@ class MainActivity : ComponentActivity() {
                 val view = Preview.Builder().build()
                 view.setSurfaceProvider(preview.surfaceProvider)
                 val analysis = ImageAnalysis.Builder()
+                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                     .setResolutionSelector(resolutionSelector())
                     .setTargetRotation(deviceRotation)
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
@@ -390,31 +393,48 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun forward(image: ImageProxy) = image.use {
+        val started = SystemClock.elapsedRealtimeNanos()
+        // Frame age when it reached the app; only meaningful if the camera clock is realtime.
+        val ageMs = (started - it.imageInfo.timestamp) / 1e6f
+        val rotation = it.imageInfo.rotationDegrees
         val raw = it.toBitmap()
-        val rotation = Matrix().apply { postRotate(it.imageInfo.rotationDegrees.toFloat()) }
-        val turned = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, rotation, true)
-        val upright = cropToStream(turned)
+        var size: Size? = null
         when (val target = server) {
             is H264Server -> try {
-                target.encode(upright)
+                size = target.encode(raw, rotation, streamLandscape)
             } catch (e: Exception) {
                 runOnUiThread { if (server === target) fallBackToMjpeg(e.toString()) }
             }
-            is MjpegServer -> {
-                val jpeg = ByteArrayOutputStream()
-                upright.compress(Bitmap.CompressFormat.JPEG, 80, jpeg)
-                target.publish(jpeg.toByteArray())
-            }
+            is MjpegServer -> size = publishJpeg(target, raw, rotation)
+            else -> Unit
         }
-        val size = "${upright.width}x${upright.height}"
-        if (size != frameSize) {
-            frameSize = size
-            runOnUiThread { frameStatus.text = "Sending $size" }
-        }
-        // Large frames would otherwise pile up until the next garbage collection.
+        raw.recycle()
+        size?.let { s -> report(s, ageMs, (SystemClock.elapsedRealtimeNanos() - started) / 1e6f) }
+    }
+
+    private fun publishJpeg(target: MjpegServer, raw: Bitmap, rotation: Int): Size {
+        val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
+        val turned = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
+        val upright = cropToStream(turned)
+        val jpeg = ByteArrayOutputStream()
+        upright.compress(Bitmap.CompressFormat.JPEG, 80, jpeg)
+        target.publish(jpeg.toByteArray())
+        val size = Size(upright.width, upright.height)
         if (upright !== turned) upright.recycle()
         if (turned !== raw) turned.recycle()
-        raw.recycle()
+        return size
+    }
+
+    /** Shows smoothed timings in the overlay twice a second. */
+    private fun report(size: Size, ageMs: Float, workMs: Float) {
+        avgAge = avgAge * 0.9f + ageMs * 0.1f
+        avgWork = avgWork * 0.9f + workMs * 0.1f
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastReport < 500) return
+        lastReport = now
+        val age = if (avgAge in 0f..2000f) " | camera ${avgAge.toInt()} ms" else ""
+        val text = "Sending ${size.width}x${size.height}$age | processing ${avgWork.toInt()} ms"
+        runOnUiThread { frameStatus.text = text }
     }
 
     /** Center-crops when the stream shape differs from how the phone is held. */
