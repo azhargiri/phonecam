@@ -8,7 +8,6 @@ import androidx.core.view.ViewCompat
 import android.widget.FrameLayout
 import android.view.Gravity
 import android.graphics.Color
-import android.graphics.SurfaceTexture
 import java.net.NetworkInterface
 import java.net.Inet4Address
 import android.widget.Toast
@@ -19,7 +18,8 @@ import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import android.widget.ScrollView
 import android.view.OrientationEventListener
 import android.view.Surface
-import android.view.TextureView
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import android.util.Size
 import android.graphics.ImageFormat
 import android.app.AlertDialog
@@ -61,7 +61,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var formatButton: Button
     private lateinit var portStatus: TextView
     private val analyzerThread = Executors.newSingleThreadExecutor()
-    private lateinit var preview: TextureView
+    private lateinit var preview: SurfaceView
     private lateinit var pipeline: GlPipeline
     private lateinit var status: TextView
     private var lensFacing = CameraSelector.LENS_FACING_BACK
@@ -104,16 +104,16 @@ class MainActivity : ComponentActivity() {
         pipeline = GlPipeline(
             onFrame = ::report,
             onError = { e -> runOnUiThread { fallBackToMjpeg(e.toString()) } })
-        preview = TextureView(this).apply {
-            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) = pipeline.setPreview(st, w, h)
-                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) { pipeline.resizePreview(w, h) }
-                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                    pipeline.setPreview(null, 0, 0)
-                    return true
+        preview = SurfaceView(this).apply {
+            holder.addCallback(object : SurfaceHolder.Callback {
+                override fun surfaceCreated(h: SurfaceHolder) = Unit
+                override fun surfaceChanged(h: SurfaceHolder, format: Int, width: Int, height: Int) {
+                    pipeline.setPreview(h.surface, width, height)
                 }
-                override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
-            }
+                override fun surfaceDestroyed(h: SurfaceHolder) {
+                    pipeline.setPreview(null, 0, 0)
+                }
+            })
         }
         portStatus = TextView(this)
         frameStatus = TextView(this)

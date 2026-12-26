@@ -54,7 +54,6 @@ class GlPipeline(
     private var encSurface: EGLSurface = EGL14.EGL_NO_SURFACE
     private var encFor: Surface? = null
     private var previewSurface: EGLSurface = EGL14.EGL_NO_SURFACE
-    private var previewTexture: SurfaceTexture? = null
     private var previewW = 0
     private var previewH = 0
     private val texMatrix = FloatArray(16)
@@ -95,20 +94,13 @@ class GlPipeline(
         }
     }
 
-    fun setPreview(texture: SurfaceTexture?, width: Int, height: Int) = onGl {
+    /** [target] is the Surface of the on-screen SurfaceView, or null to stop drawing the preview. */
+    fun setPreview(target: Surface?, width: Int, height: Int) = onGl {
         if (previewSurface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, previewSurface)
-        previewTexture = texture
-        texture?.setDefaultBufferSize(width, height)
-        previewSurface = if (texture == null) EGL14.EGL_NO_SURFACE
-            else EGL14.eglCreateWindowSurface(display, config, texture, intArrayOf(EGL14.EGL_NONE), 0)
+        previewSurface = if (target == null) EGL14.EGL_NO_SURFACE
+            else EGL14.eglCreateWindowSurface(display, config, target, intArrayOf(EGL14.EGL_NONE), 0)
         previewW = width
         previewH = height
-    }
-
-    fun resizePreview(width: Int, height: Int) = handler.post {
-        previewW = width
-        previewH = height
-        previewTexture?.setDefaultBufferSize(width, height)
     }
 
     fun setServer(target: H264Server?) = handler.post {
