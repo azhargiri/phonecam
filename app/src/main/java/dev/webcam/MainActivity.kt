@@ -102,7 +102,6 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         status = TextView(this)
         pipeline = GlPipeline(
-            displayRotation = { preview.display?.rotation ?: Surface.ROTATION_0 },
             onFrame = ::report,
             onError = { e -> runOnUiThread { fallBackToMjpeg(e.toString()) } })
         preview = TextureView(this).apply {

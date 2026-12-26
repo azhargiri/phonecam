@@ -28,7 +28,6 @@ import java.util.concurrent.FutureTask
  * so no frame is copied into app memory.
  */
 class GlPipeline(
-    private val displayRotation: () -> Int,
     private val onFrame: (Size, Float, Float) -> Unit,
     private val onError: (Throwable) -> Unit,
 ) {
@@ -54,6 +53,7 @@ class GlPipeline(
     private var encSurface: EGLSurface = EGL14.EGL_NO_SURFACE
     private var encFor: Surface? = null
     private var previewSurface: EGLSurface = EGL14.EGL_NO_SURFACE
+    private var previewTexture: SurfaceTexture? = null
     private var previewW = 0
     private var previewH = 0
     private val texMatrix = FloatArray(16)
@@ -96,13 +96,19 @@ class GlPipeline(
 
     fun setPreview(texture: SurfaceTexture?, width: Int, height: Int) = onGl {
         if (previewSurface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, previewSurface)
+        previewTexture = texture
+        texture?.setDefaultBufferSize(width, height)
         previewSurface = if (texture == null) EGL14.EGL_NO_SURFACE
             else EGL14.eglCreateWindowSurface(display, config, texture, intArrayOf(EGL14.EGL_NONE), 0)
         previewW = width
         previewH = height
     }
 
-    fun resizePreview(width: Int, height: Int) = handler.post { previewW = width; previewH = height }
+    fun resizePreview(width: Int, height: Int) = handler.post {
+        previewW = width
+        previewH = height
+        previewTexture?.setDefaultBufferSize(width, height)
+    }
 
     fun setServer(target: H264Server?) = handler.post {
         if (encSurface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, encSurface)
@@ -163,10 +169,17 @@ class GlPipeline(
                     sent = Size(w, h)
                 }
             }
-            if (previewSurface != EGL14.EGL_NO_SURFACE && previewW > 0 && previewH > 0) {
-                val rot = relative(displayRotation())
+            if (previewSurface != EGL14.EGL_NO_SURFACE) {
+                // Same rotation as the stream; the size is read from the surface being drawn to,
+                // so the picture cannot be stretched by a stale view size.
+                val dims = IntArray(1)
+                EGL14.eglQuerySurface(display, previewSurface, EGL14.EGL_WIDTH, dims, 0)
+                val pw = dims[0]
+                EGL14.eglQuerySurface(display, previewSurface, EGL14.EGL_HEIGHT, dims, 0)
+                val ph = dims[0]
+                val rot = relative(deviceRotation)
                 val sideways = rot % 180 != 0
-                render(previewSurface, input, previewW, previewH, rot,
+                if (pw > 0 && ph > 0) render(previewSurface, input, pw, ph, rot,
                     if (sideways) input.height else input.width, if (sideways) input.width else input.height)
                 EGL14.eglSwapBuffers(display, previewSurface)
             }
