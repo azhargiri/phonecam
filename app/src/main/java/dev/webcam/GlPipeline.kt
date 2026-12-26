@@ -56,6 +56,9 @@ class GlPipeline(
     private var encFor: Surface? = null
     private var previewSurface: EGLSurface = EGL14.EGL_NO_SURFACE
     private var lastDebug = 0L
+    private var contentW = 0 // camera image size after the texture matrix has been applied
+    private var contentH = 0
+    private var texRotation = 0
     private var previewW = 0
     private var previewH = 0
     private val texMatrix = FloatArray(16)
@@ -130,6 +133,9 @@ class GlPipeline(
         return if (front) (sensorDegrees + dest) % 360 else (sensorDegrees - dest + 360) % 360
     }
 
+    /** Rotation still needed after the texture matrix, clockwise degrees. */
+    private fun remaining(rotation: Int) = (relative(rotation) - texRotation + 360) % 360
+
     private fun draw(input: Input) {
         try {
             if (input !== current) return
@@ -137,13 +143,20 @@ class GlPipeline(
             input.st.updateTexImage()
             input.st.getTransformMatrix(texMatrix)
             val timestamp = input.st.timestamp
+            // The producer may already have rotated the image (sensor orientation). Read that
+            // rotation from the matrix and apply only the remainder.
+            texRotation = (Math.round(Math.toDegrees(
+                Math.atan2(-texMatrix[1].toDouble(), texMatrix[0].toDouble())) / 90.0).toInt() * 90 + 360) % 360
+            val flipped = texRotation % 180 != 0
+            contentW = if (flipped) input.height else input.width
+            contentH = if (flipped) input.width else input.height
             var sent = Size(0, 0)
 
             server?.let { s ->
-                val rot = relative(deviceRotation)
+                val rot = remaining(deviceRotation)
                 val sideways = rot % 180 != 0
-                val rw = if (sideways) input.height else input.width
-                val rh = if (sideways) input.width else input.height
+                val rw = if (sideways) contentH else contentW
+                val rh = if (sideways) contentW else contentH
                 var cw = rw
                 var ch = rh
                 if (streamLandscape != (rw > rh)) { if (streamLandscape) ch = rw * rw / rh else cw = rh * rh / rw }
@@ -172,17 +185,17 @@ class GlPipeline(
                 val pw = dims[0]
                 EGL14.eglQuerySurface(display, previewSurface, EGL14.EGL_HEIGHT, dims, 0)
                 val ph = dims[0]
-                val rot = relative(deviceRotation)
+                val rot = remaining(deviceRotation)
                 val sideways = rot % 180 != 0
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastDebug > 1000) {
                     lastDebug = now
                     val tex = String.format("%.1f %.1f %.1f %.1f", texMatrix[0], texMatrix[1], texMatrix[4], texMatrix[5])
                     onDebug("view ${previewW}x$previewH | surface ${pw}x$ph | rot $rot (sensor $sensorDegrees, " +
-                        "device $deviceRotation, front $front) | input ${input.width}x${input.height} | tex $tex | fill $fillScreen")
+                        "device $deviceRotation, front $front, texture $texRotation) | input ${input.width}x${input.height} | tex $tex | fill $fillScreen")
                 }
                 if (pw > 0 && ph > 0) render(previewSurface, input, pw, ph, rot,
-                    if (sideways) input.height else input.width, if (sideways) input.width else input.height, fillScreen)
+                    if (sideways) contentH else contentW, if (sideways) contentW else contentH, fillScreen)
                 EGL14.eglSwapBuffers(display, previewSurface)
             }
             if (sent.width > 0) {
@@ -206,7 +219,7 @@ class GlPipeline(
         Matrix.setIdentityM(mvp, 0)
         Matrix.scaleM(mvp, 0, cover / (ow / 2f), cover / (oh / 2f), 1f)
         Matrix.rotateM(mvp, 0, -rot.toFloat(), 0f, 0f, 1f)
-        Matrix.scaleM(mvp, 0, input.width / 2f, input.height / 2f, 1f)
+        Matrix.scaleM(mvp, 0, contentW / 2f, contentH / 2f, 1f)
         GLES20.glUseProgram(program)
         GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "uMvp"), 1, false, mvp, 0)
         GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "uTexMatrix"), 1, false, texMatrix, 0)
