@@ -30,6 +30,7 @@ import java.util.concurrent.FutureTask
 class GlPipeline(
     private val onFrame: (Size, Float, Float) -> Unit,
     private val onError: (Throwable) -> Unit,
+    private val onDebug: (String) -> Unit,
 ) {
     private class Input(val texture: Int, val st: SurfaceTexture, val width: Int, val height: Int)
 
@@ -54,6 +55,7 @@ class GlPipeline(
     private var encSurface: EGLSurface = EGL14.EGL_NO_SURFACE
     private var encFor: Surface? = null
     private var previewSurface: EGLSurface = EGL14.EGL_NO_SURFACE
+    private var lastDebug = 0L
     private var previewW = 0
     private var previewH = 0
     private val texMatrix = FloatArray(16)
@@ -172,6 +174,13 @@ class GlPipeline(
                 val ph = dims[0]
                 val rot = relative(deviceRotation)
                 val sideways = rot % 180 != 0
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastDebug > 1000) {
+                    lastDebug = now
+                    val tex = String.format("%.1f %.1f %.1f %.1f", texMatrix[0], texMatrix[1], texMatrix[4], texMatrix[5])
+                    onDebug("view ${previewW}x$previewH | surface ${pw}x$ph | rot $rot (sensor $sensorDegrees, " +
+                        "device $deviceRotation, front $front) | input ${input.width}x${input.height} | tex $tex | fill $fillScreen")
+                }
                 if (pw > 0 && ph > 0) render(previewSurface, input, pw, ph, rot,
                     if (sideways) input.height else input.width, if (sideways) input.width else input.height, fillScreen)
                 EGL14.eglSwapBuffers(display, previewSurface)

@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
     private val analyzerThread = Executors.newSingleThreadExecutor()
     private lateinit var preview: SurfaceView
     private lateinit var pipeline: GlPipeline
+    private lateinit var debugStatus: TextView
     private lateinit var status: TextView
     private var lensFacing = CameraSelector.LENS_FACING_BACK
     private var analysis: ImageAnalysis? = null
@@ -103,7 +104,8 @@ class MainActivity : ComponentActivity() {
         status = TextView(this)
         pipeline = GlPipeline(
             onFrame = ::report,
-            onError = { e -> runOnUiThread { fallBackToMjpeg(e.toString()) } })
+            onError = { e -> runOnUiThread { fallBackToMjpeg(e.toString()) } },
+            onDebug = { s -> runOnUiThread { debugStatus.text = s } })
         preview = SurfaceView(this).apply {
             holder.addCallback(object : SurfaceHolder.Callback {
                 override fun surfaceCreated(h: SurfaceHolder) = Unit
@@ -117,6 +119,7 @@ class MainActivity : ComponentActivity() {
         }
         portStatus = TextView(this)
         frameStatus = TextView(this)
+        debugStatus = TextView(this).apply { textSize = 10f }
         val prefs = getPreferences(MODE_PRIVATE)
         resolution = prefs.getString("resolution", resolution)!!
         streamLandscape = prefs.getBoolean("streamLandscape", false)
@@ -209,7 +212,7 @@ class MainActivity : ComponentActivity() {
             setBackgroundColor(0x99000000.toInt())
             val pad = dp(8)
             setPadding(pad, pad, pad, pad)
-            listOf(status, portStatus, frameStatus).forEach {
+            listOf(status, portStatus, frameStatus, debugStatus).forEach {
                 it.setTextColor(Color.WHITE)
                 addView(it)
             }
