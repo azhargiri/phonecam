@@ -2,6 +2,7 @@ package dev.webcam
 
 import android.media.MediaCodec
 import android.media.MediaCodecInfo.CodecCapabilities
+import android.media.MediaCodecInfo.EncoderCapabilities
 import android.media.MediaFormat
 import android.os.Bundle
 import android.util.Log
@@ -80,7 +81,7 @@ class H264Server(override val host: String, override val port: Int) : StreamServ
             setInteger(MediaFormat.KEY_BIT_RATE, w * h * 4)
             setInteger(MediaFormat.KEY_FRAME_RATE, 30)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-            setInteger(MediaFormat.KEY_BITRATE_MODE, CodecCapabilities.BITRATE_MODE_CBR)
+            setInteger(MediaFormat.KEY_BITRATE_MODE, EncoderCapabilities.BITRATE_MODE_CBR)
             setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
             setInteger(MediaFormat.KEY_LATENCY, 1)
             setInteger(MediaFormat.KEY_PRIORITY, 0)
