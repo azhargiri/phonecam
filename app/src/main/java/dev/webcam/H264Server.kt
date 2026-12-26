@@ -1,14 +1,10 @@
 package dev.webcam
 
-import android.graphics.Bitmap
-import android.graphics.Matrix
-import android.graphics.Paint
 import android.media.MediaCodec
 import android.media.MediaCodecInfo.CodecCapabilities
 import android.media.MediaFormat
 import android.os.Bundle
 import android.util.Log
-import android.util.Size
 import android.view.Surface
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -69,40 +65,12 @@ class H264Server(override val host: String, override val port: Int) : StreamServ
         }
     }
 
-    private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-
-    /**
-     * Draws one camera frame into the encoder, rotated upright and cropped to the stream shape
-     * in a single pass, and recreates the encoder when the output size changes.
-     */
+    /** Returns the encoder's input surface for this frame size, recreating the encoder if it changed. */
     @Synchronized
-    fun encode(frame: Bitmap, rotation: Int, landscape: Boolean): Size {
-        if (!running) return Size(width, height)
-        val sideways = rotation % 180 != 0
-        val rw = if (sideways) frame.height else frame.width
-        val rh = if (sideways) frame.width else frame.height
-        var cw = rw
-        var ch = rh
-        if (landscape != (rw > rh)) { if (landscape) ch = rw * rw / rh else cw = rh * rh / rw }
-        // Cap the long side at 1920 and keep both sides even, as AVC encoders expect.
-        val scale = minOf(1f, 1920f / maxOf(cw, ch))
-        val w = (cw * scale).toInt() and 1.inv()
-        val h = (ch * scale).toInt() and 1.inv()
+    fun configureEncoder(w: Int, h: Int): Surface? {
+        if (!running) return null
         if (w != width || h != height) createEncoder(w, h)
-        val target = surface ?: return Size(w, h)
-        val matrix = Matrix().apply {
-            postTranslate(-frame.width / 2f, -frame.height / 2f)
-            postRotate(rotation.toFloat())
-            postTranslate(rw / 2f - (rw - cw) / 2f, rh / 2f - (rh - ch) / 2f)
-            postScale(w / cw.toFloat(), h / ch.toFloat())
-        }
-        val canvas = target.lockHardwareCanvas()
-        try {
-            canvas.drawBitmap(frame, matrix, paint)
-        } finally {
-            target.unlockCanvasAndPost(canvas)
-        }
-        return Size(w, h)
+        return surface
     }
 
     private fun createEncoder(w: Int, h: Int) {

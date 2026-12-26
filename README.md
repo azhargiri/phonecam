@@ -38,3 +38,5 @@ H.264 frames are limited to 1920 on the long side. If the encoder fails, the app
 
 The preview fills the screen. Tap the gear at the top right for settings. The overlay at the
 bottom shows detected cameras, the stream address and the frame size being sent.
+
+In H.264 mode frames stay on the GPU from camera to encoder. MJPEG still copies each frame to memory.

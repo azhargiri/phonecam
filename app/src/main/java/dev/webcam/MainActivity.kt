@@ -8,6 +8,7 @@ import androidx.core.view.ViewCompat
 import android.widget.FrameLayout
 import android.view.Gravity
 import android.graphics.Color
+import android.graphics.SurfaceTexture
 import java.net.NetworkInterface
 import java.net.Inet4Address
 import android.widget.Toast
@@ -18,6 +19,7 @@ import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import android.widget.ScrollView
 import android.view.OrientationEventListener
 import android.view.Surface
+import android.view.TextureView
 import android.util.Size
 import android.graphics.ImageFormat
 import android.app.AlertDialog
@@ -40,8 +42,8 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCase
 import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -51,11 +53,16 @@ private const val LOOPBACK = "127.0.0.1"
 
 class MainActivity : ComponentActivity() {
     @Volatile private var server: StreamServer? = null
+        set(value) {
+            field = value
+            pipeline.setServer(value as? H264Server)
+        }
     @Volatile private var h264 = true
     private lateinit var formatButton: Button
     private lateinit var portStatus: TextView
     private val analyzerThread = Executors.newSingleThreadExecutor()
-    private lateinit var preview: PreviewView
+    private lateinit var preview: TextureView
+    private lateinit var pipeline: GlPipeline
     private lateinit var status: TextView
     private var lensFacing = CameraSelector.LENS_FACING_BACK
     private var analysis: ImageAnalysis? = null
@@ -78,6 +85,7 @@ class MainActivity : ComponentActivity() {
                     else -> Surface.ROTATION_0
                 }
                 analysis?.targetRotation = deviceRotation
+                pipeline.deviceRotation = deviceRotation
             }
         }
     }
@@ -93,12 +101,27 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         status = TextView(this)
-        preview = PreviewView(this)
+        pipeline = GlPipeline(
+            displayRotation = { preview.display?.rotation ?: Surface.ROTATION_0 },
+            onFrame = ::report,
+            onError = { e -> runOnUiThread { fallBackToMjpeg(e.toString()) } })
+        preview = TextureView(this).apply {
+            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) = pipeline.setPreview(st, w, h)
+                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) { pipeline.resizePreview(w, h) }
+                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                    pipeline.setPreview(null, 0, 0)
+                    return true
+                }
+                override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+            }
+        }
         portStatus = TextView(this)
         frameStatus = TextView(this)
         val prefs = getPreferences(MODE_PRIVATE)
         resolution = prefs.getString("resolution", resolution)!!
         streamLandscape = prefs.getBoolean("streamLandscape", false)
+        pipeline.streamLandscape = streamLandscape
         val resolutionButton = Button(this).apply {
             text = "Resolution: $resolution"
             setOnClickListener {
@@ -121,6 +144,7 @@ class MainActivity : ComponentActivity() {
                 prefs.edit().putBoolean("h264", h264).apply()
                 text = formatLabel()
                 server?.let { startServer(it.host, it.port) }
+                startCamera()
             }
         }
         val addressButton = Button(this).apply {
@@ -132,6 +156,7 @@ class MainActivity : ComponentActivity() {
             text = streamLabel()
             setOnClickListener {
                 streamLandscape = !streamLandscape
+                pipeline.streamLandscape = streamLandscape
                 prefs.edit().putBoolean("streamLandscape", streamLandscape).apply()
                 text = streamLabel()
             }
@@ -349,6 +374,7 @@ class MainActivity : ComponentActivity() {
         h264 = false
         formatButton.text = formatLabel()
         server?.let { startServer(it.host, it.port) }
+        startCamera()
         portStatus.append("\nH.264 failed, using MJPEG: $reason")
     }
 
@@ -373,19 +399,29 @@ class MainActivity : ComponentActivity() {
         future.addListener({
             try {
                 val provider = future.get()
-                val view = Preview.Builder().build()
-                view.setSurfaceProvider(preview.surfaceProvider)
-                val analysis = ImageAnalysis.Builder()
-                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
-                    .setResolutionSelector(resolutionSelector())
-                    .setTargetRotation(deviceRotation)
-                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                    .build()
-                analysis.setAnalyzer(analyzerThread, ::forward)
-                this.analysis = analysis
+                val main = ContextCompat.getMainExecutor(this)
+                // The camera draws into a GL texture; GlPipeline sends it to the preview and encoder.
+                val view = Preview.Builder().setResolutionSelector(resolutionSelector()).build()
+                view.setSurfaceProvider(main) { request -> pipeline.provide(request) }
+                val cases = mutableListOf<UseCase>(view)
+                analysis = null
+                if (!h264) {
+                    // MJPEG still takes frames into memory to compress them as JPEG.
+                    val frames = ImageAnalysis.Builder()
+                        .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                        .setResolutionSelector(resolutionSelector())
+                        .setTargetRotation(deviceRotation)
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        .build()
+                    frames.setAnalyzer(analyzerThread, ::forward)
+                    analysis = frames
+                    cases += frames
+                }
                 val selector = CameraSelector.Builder().requireLensFacing(lensFacing).build()
                 provider.unbindAll()
-                provider.bindToLifecycle(this, selector, view, analysis)
+                val camera = provider.bindToLifecycle(this, selector, *cases.toTypedArray())
+                pipeline.sensorDegrees = camera.cameraInfo.sensorRotationDegrees
+                pipeline.front = lensFacing == CameraSelector.LENS_FACING_FRONT
             } catch (e: Exception) {
                 status.text = "Camera error: ${e.message}"
             }
@@ -400,11 +436,7 @@ class MainActivity : ComponentActivity() {
         val raw = it.toBitmap()
         var size: Size? = null
         when (val target = server) {
-            is H264Server -> try {
-                size = target.encode(raw, rotation, streamLandscape)
-            } catch (e: Exception) {
-                runOnUiThread { if (server === target) fallBackToMjpeg(e.toString()) }
-            }
+            is H264Server -> Unit // frames reach the encoder through GlPipeline
             is MjpegServer -> size = publishJpeg(target, raw, rotation)
             else -> Unit
         }
@@ -463,6 +495,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         server?.stop()
+        pipeline.release()
         analyzerThread.shutdown()
         super.onDestroy()
     }
