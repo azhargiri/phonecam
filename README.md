@@ -45,4 +45,4 @@ In H.264 mode frames stay on the GPU from camera to encoder. MJPEG still copies 
 whole camera frame (black bars). It does not change what is streamed.
 
 **Server**, **Listen address** and **Port** show their current values; tap one to change it. **Server** stops or starts the stream without closing the app. **Diagnostics** shows preview details in
-the overlay (off by default). The front camera preview is mirrored like a selfie view; the stream is not.
+the overlay (off by default). **Mirror front preview** shows the front camera like a mirror (off by default); the stream is never mirrored.

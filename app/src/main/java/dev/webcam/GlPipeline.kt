@@ -39,6 +39,7 @@ class GlPipeline(
     @Volatile var front = false
     @Volatile var streamLandscape = false
     @Volatile var debug = false
+    @Volatile var mirrorFront = false // selfie view for the front camera preview only
     @Volatile var fillScreen = true // preview only: crop to fill, or show the whole frame
 
     private val thread = HandlerThread("gl").apply { start() }
@@ -196,7 +197,7 @@ class GlPipeline(
                         "device $deviceRotation, front $front, texture $texRotation) | input ${input.width}x${input.height} | tex $tex | fill $fillScreen")
                 }
                 if (pw > 0 && ph > 0) render(previewSurface, input, pw, ph, rot,
-                    if (sideways) contentH else contentW, if (sideways) contentW else contentH, fillScreen, front)
+                    if (sideways) contentH else contentW, if (sideways) contentW else contentH, fillScreen, front && mirrorFront)
                 EGL14.eglSwapBuffers(display, previewSurface)
             }
             if (sent.width > 0) {

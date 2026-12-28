@@ -166,6 +166,16 @@ class MainActivity : ComponentActivity() {
                 text = previewLabel()
             }
         }
+        fun mirrorLabel() = "Mirror front preview: " + if (pipeline.mirrorFront) "On" else "Off"
+        pipeline.mirrorFront = prefs.getBoolean("mirror", false)
+        val mirrorButton = SettingButton(this).apply {
+            text = mirrorLabel()
+            setOnClickListener {
+                pipeline.mirrorFront = !pipeline.mirrorFront
+                prefs.edit().putBoolean("mirror", pipeline.mirrorFront).apply()
+                text = mirrorLabel()
+            }
+        }
         serverButton = SettingButton(this).apply {
             setOnClickListener {
                 if (server != null) {
@@ -230,7 +240,7 @@ class MainActivity : ComponentActivity() {
                 setTextColor(Color.WHITE)
             })
             val sections = listOf(
-                "Video" to listOf(switch, resolutionButton, orientationButton, previewButton),
+                "Video" to listOf(switch, resolutionButton, orientationButton, previewButton, mirrorButton),
                 "Streaming" to listOf(formatButton, serverButton, addressButton, portButton),
                 "Advanced" to listOf(diagButton))
             for ((name, items) in sections) {
