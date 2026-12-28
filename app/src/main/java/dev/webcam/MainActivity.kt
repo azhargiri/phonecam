@@ -58,7 +58,7 @@ class MainActivity : ComponentActivity() {
         set(value) {
             field = value
             pipeline.setServer(value as? H264Server)
-            if (::serverButton.isInitialized) updateServerButton()
+            if (::portButton.isInitialized) refreshLabels()
         }
     @Volatile private var h264 = true
     private lateinit var formatButton: Button
@@ -68,6 +68,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var pipeline: GlPipeline
     private lateinit var debugStatus: TextView
     private lateinit var serverButton: Button
+    private lateinit var addressButton: Button
+    private lateinit var portButton: Button
     private lateinit var status: TextView
     private var lensFacing = CameraSelector.LENS_FACING_BACK
     private var analysis: ImageAnalysis? = null
@@ -174,7 +176,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        updateServerButton()
         fun diagLabel() = "Diagnostics: " + if (pipeline.debug) "On" else "Off"
         pipeline.debug = prefs.getBoolean("debug", false)
         debugStatus.visibility = if (pipeline.debug) View.VISIBLE else View.GONE
@@ -187,10 +188,9 @@ class MainActivity : ComponentActivity() {
                 text = diagLabel()
             }
         }
-        val addressButton = Button(this).apply {
-            text = "Listen address"
-            setOnClickListener { chooseAddress() }
-        }
+        addressButton = Button(this).apply { setOnClickListener { chooseAddress() } }
+        portButton = Button(this).apply { setOnClickListener { choosePort() } }
+        refreshLabels()
         fun streamLabel() = "Stream: " + if (streamLandscape) "Landscape" else "Portrait"
         val orientationButton = Button(this).apply {
             text = streamLabel()
@@ -201,27 +201,13 @@ class MainActivity : ComponentActivity() {
                 text = streamLabel()
             }
         }
-        val portInput = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            hint = "Port (1024-65535)"
-            setText(prefs.getInt("port", 8080).toString())
-        }
-        val apply = Button(this).apply {
-            text = "Apply port"
-            setOnClickListener {
-                val port = portInput.text.toString().toIntOrNull()
-                if (port == null || port !in 1024..65535) portInput.error = "Enter 1024-65535"
-                else if (server == null) {
-                    prefs.edit().putInt("port", port).apply()
-                    portStatus.text = "Port $port saved; server stopped"
-                } else if (startServer(server?.host ?: LOOPBACK, port)) prefs.edit().putInt("port", port).apply()
-            }
-        }
+        fun cameraLabel() = "Camera: " + if (lensFacing == CameraSelector.LENS_FACING_BACK) "Back" else "Front"
         val switch = Button(this).apply {
-            text = "Switch camera"
+            text = cameraLabel()
             setOnClickListener {
                 lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK)
                     CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
+                text = cameraLabel()
                 startCamera()
             }
         }
@@ -230,7 +216,7 @@ class MainActivity : ComponentActivity() {
             val pad = dp(16)
             setPadding(pad, pad, pad, pad)
             listOf(switch, resolutionButton, orientationButton, formatButton, previewButton, serverButton, addressButton,
-                portInput, apply, diagButton).forEach { addView(it) }
+                portButton, diagButton).forEach { addView(it) }
         }
         val settings = AlertDialog.Builder(this)
             .setTitle("Settings")
@@ -368,13 +354,52 @@ class MainActivity : ComponentActivity() {
             .show()
     }
 
-    private fun updateServerButton() {
-        serverButton.text = if (server != null) "Server: running (tap to stop)" else "Server: stopped (tap to start)"
+    /** Every setting button shows its current value next to its name. */
+    private fun refreshLabels() {
+        val prefs = getPreferences(MODE_PRIVATE)
+        val host = server?.host ?: prefs.getString("address", LOOPBACK)!!
+        val port = server?.port ?: prefs.getInt("port", 8080)
+        serverButton.text = "Server: " + if (server != null) "Running" else "Stopped"
+        addressButton.text = "Listen address: " + when (host) {
+            LOOPBACK -> "$host (USB only)"
+            "0.0.0.0" -> "$host (all networks)"
+            else -> host
+        }
+        portButton.text = "Port: $port"
+    }
+
+    private fun choosePort() {
+        val prefs = getPreferences(MODE_PRIVATE)
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setText((server?.port ?: prefs.getInt("port", 8080)).toString())
+            setSelectAllOnFocus(true)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Port (1024-65535)")
+            .setView(input)
+            .setPositiveButton("Set") { _, _ ->
+                val port = input.text.toString().toIntOrNull()
+                if (port == null || port !in 1024..65535) {
+                    Toast.makeText(this, "Enter a number from 1024 to 65535", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                if (server == null) {
+                    prefs.edit().putInt("port", port).apply()
+                    refreshLabels()
+                    portStatus.text = "Port $port saved; server stopped"
+                } else if (startServer(server?.host ?: LOOPBACK, port)) {
+                    prefs.edit().putInt("port", port).apply()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun useAddress(host: String) {
         if (server == null) {
             getPreferences(MODE_PRIVATE).edit().putString("address", host).apply()
+            refreshLabels()
             portStatus.text = "Address $host saved; server stopped"
             return
         }
