@@ -9,6 +9,7 @@ import android.widget.FrameLayout
 import android.view.Gravity
 import android.view.View
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.SurfaceTexture
 import java.net.NetworkInterface
 import java.net.Inet4Address
@@ -130,7 +131,7 @@ class MainActivity : ComponentActivity() {
         resolution = prefs.getString("resolution", resolution)!!
         streamLandscape = prefs.getBoolean("streamLandscape", false)
         pipeline.streamLandscape = streamLandscape
-        val resolutionButton = Button(this).apply {
+        val resolutionButton = SettingButton(this).apply {
             text = "Resolution: $resolution"
             setOnClickListener {
                 val options = resolutionOptions()
@@ -145,7 +146,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         h264 = prefs.getBoolean("h264", true)
-        formatButton = Button(this).apply {
+        formatButton = SettingButton(this).apply {
             text = formatLabel()
             setOnClickListener {
                 h264 = !h264
@@ -157,7 +158,7 @@ class MainActivity : ComponentActivity() {
         }
         fun previewLabel() = "Preview: " + if (pipeline.fillScreen) "Fill screen (cropped)" else "Full size (uncropped)"
         pipeline.fillScreen = prefs.getBoolean("previewFill", true)
-        val previewButton = Button(this).apply {
+        val previewButton = SettingButton(this).apply {
             text = previewLabel()
             setOnClickListener {
                 pipeline.fillScreen = !pipeline.fillScreen
@@ -165,7 +166,7 @@ class MainActivity : ComponentActivity() {
                 text = previewLabel()
             }
         }
-        serverButton = Button(this).apply {
+        serverButton = SettingButton(this).apply {
             setOnClickListener {
                 if (server != null) {
                     server?.stop()
@@ -179,7 +180,7 @@ class MainActivity : ComponentActivity() {
         fun diagLabel() = "Diagnostics: " + if (pipeline.debug) "On" else "Off"
         pipeline.debug = prefs.getBoolean("debug", false)
         debugStatus.visibility = if (pipeline.debug) View.VISIBLE else View.GONE
-        val diagButton = Button(this).apply {
+        val diagButton = SettingButton(this).apply {
             text = diagLabel()
             setOnClickListener {
                 pipeline.debug = !pipeline.debug
@@ -188,11 +189,11 @@ class MainActivity : ComponentActivity() {
                 text = diagLabel()
             }
         }
-        addressButton = Button(this).apply { setOnClickListener { chooseAddress() } }
-        portButton = Button(this).apply { setOnClickListener { choosePort() } }
+        addressButton = SettingButton(this).apply { setOnClickListener { chooseAddress() } }
+        portButton = SettingButton(this).apply { setOnClickListener { choosePort() } }
         refreshLabels()
         fun streamLabel() = "Stream: " + if (streamLandscape) "Landscape" else "Portrait"
-        val orientationButton = Button(this).apply {
+        val orientationButton = SettingButton(this).apply {
             text = streamLabel()
             setOnClickListener {
                 streamLandscape = !streamLandscape
@@ -202,7 +203,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         fun cameraLabel() = "Camera: " + if (lensFacing == CameraSelector.LENS_FACING_BACK) "Back" else "Front"
-        val switch = Button(this).apply {
+        val switch = SettingButton(this).apply {
             text = cameraLabel()
             setOnClickListener {
                 lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK)
@@ -211,26 +212,48 @@ class MainActivity : ComponentActivity() {
                 startCamera()
             }
         }
+        fun header(label: String) = TextView(this).apply {
+            text = label.uppercase()
+            textSize = 12f
+            letterSpacing = 0.1f
+            setTextColor(Ui.ACCENT)
+            setPadding(dp(4), dp(16), 0, dp(4))
+        }
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            val pad = dp(16)
-            setPadding(pad, pad, pad, pad)
-            listOf(switch, resolutionButton, orientationButton, formatButton, previewButton, serverButton, addressButton,
-                portButton, diagButton).forEach { addView(it) }
+            val pad = dp(20)
+            setPadding(pad, pad, pad, dp(8))
+            addView(TextView(this@MainActivity).apply {
+                text = "Settings"
+                textSize = 22f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.WHITE)
+            })
+            val sections = listOf(
+                "Video" to listOf(switch, resolutionButton, orientationButton, previewButton),
+                "Streaming" to listOf(formatButton, serverButton, addressButton, portButton),
+                "Advanced" to listOf(diagButton))
+            for ((name, items) in sections) {
+                addView(header(name))
+                items.forEach {
+                    addView(it, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, dp(4), 0, dp(4)) })
+                }
+            }
         }
         val settings = AlertDialog.Builder(this)
-            .setTitle("Settings")
             .setView(ScrollView(this).apply { addView(column) })
             .setPositiveButton("Close", null)
             .create()
+            .apply { window?.setBackgroundDrawable(Ui.rounded(Ui.SHEET, dp(24))) }
 
         val info = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0x99000000.toInt())
-            val pad = dp(8)
+            background = Ui.rounded(Ui.OVERLAY, dp(16))
+            val pad = dp(12)
             setPadding(pad, pad, pad, pad)
             listOf(status, portStatus, frameStatus, debugStatus).forEach {
                 it.setTextColor(Color.WHITE)
+                if (it !== debugStatus) it.textSize = 12f
                 addView(it)
             }
         }
@@ -239,7 +262,9 @@ class MainActivity : ComponentActivity() {
             textSize = 24f
             contentDescription = "Settings"
             setTextColor(Color.WHITE)
-            setBackgroundColor(0x99000000.toInt())
+            background = Ui.oval(Ui.OVERLAY)
+            stateListAnimator = null
+            setPadding(0, 0, 0, 0)
             setOnClickListener { settings.show() }
         }
         root = FrameLayout(this).apply {
@@ -253,7 +278,7 @@ class MainActivity : ComponentActivity() {
             val safe = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
             for (view in listOf(info, settingsButton)) {
                 view.layoutParams = (view.layoutParams as FrameLayout.LayoutParams).apply {
-                    setMargins(safe.left + dp(8), safe.top + dp(8), safe.right + dp(8), safe.bottom + dp(8))
+                    setMargins(safe.left + dp(12), safe.top + dp(12), safe.right + dp(12), safe.bottom + dp(12))
                 }
             }
             insets
