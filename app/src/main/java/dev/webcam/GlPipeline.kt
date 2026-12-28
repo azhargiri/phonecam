@@ -64,8 +64,6 @@ class GlPipeline(
     private var previewH = 0
     private val texMatrix = FloatArray(16)
     private val mvp = FloatArray(16)
-    /** Only the vertical flip between image and GL texture coordinates; no rotation or mirror. */
-    private val baseTexMatrix = floatArrayOf(1f, 0f, 0f, 0f, 0f, -1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 1f, 0f, 1f)
     private val quad = ByteBuffer.allocateDirect(16 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
         .apply { put(floatArrayOf(-1f, -1f, 0f, 0f, 1f, -1f, 1f, 0f, -1f, 1f, 0f, 1f, 1f, 1f, 1f, 1f)).position(0) }
 
@@ -146,12 +144,13 @@ class GlPipeline(
             input.st.updateTexImage()
             input.st.getTransformMatrix(texMatrix)
             val timestamp = input.st.timestamp
-            // The matrix from the producer may carry rotation and a mirror, which differ between cameras.
-            // Sample the buffer as stored (sensor orientation) and rotate by the camera's own
-            // sensor orientation instead; it is kept only for the diagnostics line.
-            texRotation = 0
-            contentW = input.width
-            contentH = input.height
+            // The producer may already have rotated the image (sensor orientation). Read that
+            // rotation from the matrix and apply only the remainder.
+            texRotation = (Math.round(Math.toDegrees(
+                Math.atan2(-texMatrix[1].toDouble(), texMatrix[0].toDouble())) / 90.0).toInt() * 90 + 360) % 360
+            val flipped = texRotation % 180 != 0
+            contentW = if (flipped) input.height else input.width
+            contentH = if (flipped) input.width else input.height
             var sent = Size(0, 0)
 
             server?.let { s ->
@@ -225,7 +224,7 @@ class GlPipeline(
         Matrix.scaleM(mvp, 0, contentW / 2f, contentH / 2f, 1f)
         GLES20.glUseProgram(program)
         GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "uMvp"), 1, false, mvp, 0)
-        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "uTexMatrix"), 1, false, baseTexMatrix, 0)
+        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "uTexMatrix"), 1, false, texMatrix, 0)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, input.texture)
         val pos = GLES20.glGetAttribLocation(program, "aPos")
