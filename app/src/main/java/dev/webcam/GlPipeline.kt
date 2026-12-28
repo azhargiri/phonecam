@@ -38,6 +38,7 @@ class GlPipeline(
     @Volatile var sensorDegrees = 90
     @Volatile var front = false
     @Volatile var streamLandscape = false
+    @Volatile var debug = false
     @Volatile var fillScreen = true // preview only: crop to fill, or show the whole frame
 
     private val thread = HandlerThread("gl").apply { start() }
@@ -188,14 +189,14 @@ class GlPipeline(
                 val rot = remaining(deviceRotation)
                 val sideways = rot % 180 != 0
                 val now = SystemClock.elapsedRealtime()
-                if (now - lastDebug > 1000) {
+                if (debug && now - lastDebug > 1000) {
                     lastDebug = now
                     val tex = String.format("%.1f %.1f %.1f %.1f", texMatrix[0], texMatrix[1], texMatrix[4], texMatrix[5])
                     onDebug("view ${previewW}x$previewH | surface ${pw}x$ph | rot $rot (sensor $sensorDegrees, " +
                         "device $deviceRotation, front $front, texture $texRotation) | input ${input.width}x${input.height} | tex $tex | fill $fillScreen")
                 }
                 if (pw > 0 && ph > 0) render(previewSurface, input, pw, ph, rot,
-                    if (sideways) contentH else contentW, if (sideways) contentW else contentH, fillScreen)
+                    if (sideways) contentH else contentW, if (sideways) contentW else contentH, fillScreen, front)
                 EGL14.eglSwapBuffers(display, previewSurface)
             }
             if (sent.width > 0) {
@@ -209,7 +210,7 @@ class GlPipeline(
     }
 
     /** Draws the camera texture rotated upright and scaled to cover the output (center-crop). */
-    private fun render(target: EGLSurface, input: Input, ow: Int, oh: Int, rot: Int, rw: Int, rh: Int, fill: Boolean = true) {
+    private fun render(target: EGLSurface, input: Input, ow: Int, oh: Int, rot: Int, rw: Int, rh: Int, fill: Boolean = true, mirror: Boolean = false) {
         EGL14.eglMakeCurrent(display, target, target, context)
         EGL14.eglSwapInterval(display, 0)
         GLES20.glViewport(0, 0, ow, oh)
@@ -218,6 +219,7 @@ class GlPipeline(
         val cover = if (fill) maxOf(ow.toFloat() / rw, oh.toFloat() / rh) else minOf(ow.toFloat() / rw, oh.toFloat() / rh)
         Matrix.setIdentityM(mvp, 0)
         Matrix.scaleM(mvp, 0, cover / (ow / 2f), cover / (oh / 2f), 1f)
+        if (mirror) Matrix.scaleM(mvp, 0, -1f, 1f, 1f) // selfie view
         Matrix.rotateM(mvp, 0, -rot.toFloat(), 0f, 0f, 1f)
         Matrix.scaleM(mvp, 0, contentW / 2f, contentH / 2f, 1f)
         GLES20.glUseProgram(program)

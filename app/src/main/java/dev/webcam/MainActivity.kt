@@ -7,7 +7,9 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.ViewCompat
 import android.widget.FrameLayout
 import android.view.Gravity
+import android.view.View
 import android.graphics.Color
+import android.graphics.SurfaceTexture
 import java.net.NetworkInterface
 import java.net.Inet4Address
 import android.widget.Toast
@@ -56,6 +58,7 @@ class MainActivity : ComponentActivity() {
         set(value) {
             field = value
             pipeline.setServer(value as? H264Server)
+            if (::serverButton.isInitialized) updateServerButton()
         }
     @Volatile private var h264 = true
     private lateinit var formatButton: Button
@@ -64,6 +67,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var preview: SurfaceView
     private lateinit var pipeline: GlPipeline
     private lateinit var debugStatus: TextView
+    private lateinit var serverButton: Button
     private lateinit var status: TextView
     private var lensFacing = CameraSelector.LENS_FACING_BACK
     private var analysis: ImageAnalysis? = null
@@ -159,6 +163,30 @@ class MainActivity : ComponentActivity() {
                 text = previewLabel()
             }
         }
+        serverButton = Button(this).apply {
+            setOnClickListener {
+                if (server != null) {
+                    server?.stop()
+                    server = null
+                    portStatus.text = "Server stopped"
+                } else {
+                    startServer(prefs.getString("address", LOOPBACK)!!, prefs.getInt("port", 8080))
+                }
+            }
+        }
+        updateServerButton()
+        fun diagLabel() = "Diagnostics: " + if (pipeline.debug) "On" else "Off"
+        pipeline.debug = prefs.getBoolean("debug", false)
+        debugStatus.visibility = if (pipeline.debug) View.VISIBLE else View.GONE
+        val diagButton = Button(this).apply {
+            text = diagLabel()
+            setOnClickListener {
+                pipeline.debug = !pipeline.debug
+                prefs.edit().putBoolean("debug", pipeline.debug).apply()
+                debugStatus.visibility = if (pipeline.debug) View.VISIBLE else View.GONE
+                text = diagLabel()
+            }
+        }
         val addressButton = Button(this).apply {
             text = "Listen address"
             setOnClickListener { chooseAddress() }
@@ -183,7 +211,10 @@ class MainActivity : ComponentActivity() {
             setOnClickListener {
                 val port = portInput.text.toString().toIntOrNull()
                 if (port == null || port !in 1024..65535) portInput.error = "Enter 1024-65535"
-                else if (startServer(server?.host ?: LOOPBACK, port)) prefs.edit().putInt("port", port).apply()
+                else if (server == null) {
+                    prefs.edit().putInt("port", port).apply()
+                    portStatus.text = "Port $port saved; server stopped"
+                } else if (startServer(server?.host ?: LOOPBACK, port)) prefs.edit().putInt("port", port).apply()
             }
         }
         val switch = Button(this).apply {
@@ -198,8 +229,8 @@ class MainActivity : ComponentActivity() {
             orientation = LinearLayout.VERTICAL
             val pad = dp(16)
             setPadding(pad, pad, pad, pad)
-            listOf(switch, resolutionButton, orientationButton, formatButton, previewButton, addressButton,
-                portInput, apply).forEach { addView(it) }
+            listOf(switch, resolutionButton, orientationButton, formatButton, previewButton, serverButton, addressButton,
+                portInput, apply, diagButton).forEach { addView(it) }
         }
         val settings = AlertDialog.Builder(this)
             .setTitle("Settings")
@@ -274,7 +305,9 @@ class MainActivity : ComponentActivity() {
         } ?: return emptyMap()
         val sizes = manager.getCameraCharacteristics(id)
             .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-            ?.getOutputSizes(ImageFormat.YUV_420_888) ?: return emptyMap()
+            // H.264 mode feeds the preview stream; MJPEG mode feeds image analysis.
+            ?.let { if (h264) it.getOutputSizes(SurfaceTexture::class.java) else it.getOutputSizes(ImageFormat.YUV_420_888) }
+            ?: return emptyMap()
         val options = linkedMapOf("VGA" to Size(640, 480), "HD" to Size(1280, 720),
             "Full HD" to Size(1920, 1080))
         options.values.retainAll { it in sizes }
@@ -335,7 +368,16 @@ class MainActivity : ComponentActivity() {
             .show()
     }
 
+    private fun updateServerButton() {
+        serverButton.text = if (server != null) "Server: running (tap to stop)" else "Server: stopped (tap to start)"
+    }
+
     private fun useAddress(host: String) {
+        if (server == null) {
+            getPreferences(MODE_PRIVATE).edit().putString("address", host).apply()
+            portStatus.text = "Address $host saved; server stopped"
+            return
+        }
         if (startServer(host, server?.port ?: getPreferences(MODE_PRIVATE).getInt("port", 8080)))
             getPreferences(MODE_PRIVATE).edit().putString("address", host).apply()
     }
